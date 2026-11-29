@@ -644,6 +644,25 @@ assert apph.val["exch"] == "N07 012" and apph.new_mult() == "N07"; apph.enter() 
 assert apph.log.rows()[-1]["exch_r"] == "N07 012" and apph.log.count() == 2
 apph.manual_freq["A"] = 1296200000; typeh("DL1HIS"); assert apph.val["exch"] == "N07 "   # the number is not suggested again
 apph.clear()
+# band map with ESM: Enter on a second highlighted station takes it and sends nothing
+appz.rig.online, appz.esm_mode, appz.view = True, "sp", "map"; appz.manual_freq["A"] = 14012000
+for line in ("DX de DL1AAA:     14020.0  N3AA         CQ                             2153Z",
+             "DX de DL1AAA:     14030.0  OK5ZZ        CQ                             2153Z"):
+    appz.cluster.feed(line)
+appz.clear(); n_cw = len(sentz); n_q = appz.log.count()
+appz.key(None, m.curses.KEY_NPAGE); assert appz.spot == "N3AA" and appz.key_line()[1] == "Enter: takes N3AA"
+appz.enter(); appz.sync_prefill(); assert (appz.val["call"], appz.val["exch"], appz.spot) == ("N3AA", "05", "")
+assert appz.key_line()[1] == "Enter: F4"                       # no highlight: Enter would call him
+appz.rig.freq["A"] = 14020000
+appz.key(None, m.curses.KEY_NPAGE); assert appz.spot == "OK5ZZ" and "Enter takes it" in appz.msg
+assert appz.key_line()[1] == "Enter: takes OK5ZZ"; appz.enter(); appz.sync_prefill()
+assert (appz.val["call"], appz.val["exch"]) == ("OK5ZZ", "15") and len(sentz) == n_cw and appz.log.count() == n_q
+appz.rig.freq["A"] = 14030000
+appz.key(None, m.curses.KEY_PPAGE); assert appz.spot == "N3AA"
+appz.entry_key("\x7f"); appz.entry_key("Z")                     # callsign edited by hand: Enter is ESM again
+assert not appz.takes_spot() and appz.key_line()[1] == "Enter: F4"; appz.enter()
+assert sentz[n_cw:] == ["DA2IT"] and appz.val["call"] == "OK5ZZ" and appz.focus == EXZ
+appz.clear(); appz.spot = ""; appz.view = "newest"; appz.esm_mode = "run"; appz.rig.online = False
 bad = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); bad["contest"]["exchange_prefill"] = "dok"
 try: m.App(bad, m.Log(os.path.join(work, "bad.db"))); assert False
 except SystemExit as exc: assert "exchange_prefill" in str(exc)

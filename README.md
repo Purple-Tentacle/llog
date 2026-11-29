@@ -395,8 +395,11 @@ one and press Del.
 the band map the first press starts from your frequency: PgDn goes to the
 next station above, PgUp to the next below. Enter in an empty call field
 takes the highlighted entry: the current row is tuned to its frequency (and
-mode, for a stored station) and the callsign is filled in. Esc removes the
-highlight.
+mode, for a stored station) and the callsign is filled in. You can go on to
+the next one directly: as long as the call field still holds the station you
+took, untouched, a new highlight and Enter replace it with that station and
+nothing is sent. Once you edit the callsign or move to another field, Enter
+belongs to the QSO again. Esc removes the highlight.
 
 Alt-S spots a station on the cluster: the callsign in the call field on the
 current row's frequency, or, if the call field is empty, the last logged QSO

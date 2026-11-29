@@ -2307,8 +2307,10 @@ class App:
         call = self.val["call"]
         if not (self.enter_sends() and self.voice_ready()) or self.edit:
             return 0
+        if self.takes_spot():
+            return 0
         if not call:
-            return 0 if (self.focus == 0 and self.spot) else self.voice_memory(1) and 1
+            return self.voice_memory(1) and 1
         if (self.esm_mode == "sp" and is_call(call) and self.freq()
                 and not (self.val["loc"] and not is_locator(self.val["loc"]))
                 and (any(not self.val[f].strip() for f in self.esm_required)
@@ -2444,7 +2446,7 @@ class App:
     def enter(self):
         call = self.val["call"]
         esm = self.enter_sends() and self.cw_ready()
-        if self.focus == 0 and not call and self.spot and self.spot_take():
+        if self.takes_spot() and self.spot_take():
             pass
         elif self.voice_next():
             # ESM in SSB: the radio's voice memory; in S&P on to the exchange
@@ -2516,9 +2518,9 @@ class App:
         front of them, whether it logs, short note for the key line)."""
         call = self.val["call"]
         run = self.esm_mode == "run"
+        if self.takes_spot():
+            return [], "", False, f"takes {self.spot}"
         if not call:
-            if self.focus == 0 and self.spot:
-                return [], "", False, f"takes {self.spot}"
             return ([self.esm_empty] if run else [4]), "", False, ""
         if self.focus == 0 and not is_call(call) and (parse_freq(call)
                                                       or call in TYPED_MODES):
@@ -3176,6 +3178,8 @@ class App:
         entry = self.entry[self.row]
         entry["auto"].pop(name, None)
         entry["manual"][name] = self.val["call"]
+        if name == "call":
+            entry.pop("taken", None)     # no longer just taken from the panel
 
     def entry_key(self, ch):
         name = FIELDS[self.focus]
@@ -3390,7 +3394,8 @@ class App:
         else:
             index = 0
         self.spot = calls[index]
-        self.msg = (f"{self.spot} - Enter in an empty call field takes it"
+        self.msg = (f"{self.spot} - " + ("Enter takes it" if self.takes_spot() else
+                                         "Enter in an empty call field takes it")
                     + (", Del removes it." if rows[index]["kind"] == "stored"
                        else "."))
 
@@ -3463,10 +3468,20 @@ class App:
         elif isinstance(ch, str) and ch.isprintable() and len(prompt["value"]) < 30:
             prompt["value"] += ch
 
+    def takes_spot(self):
+        """Whether Enter takes the highlighted panel entry now: the cursor is
+        in the call field, and that is empty or still holds, untouched, the
+        station taken from the panel before."""
+        call = self.val["call"]
+        return bool(self.spot and self.focus == 0 and not self.edit and (
+            not call or self.entry[self.row].get("taken") == call))
+
     def spot_take(self):
         """Tune the current row to the highlighted entry and fill in its call."""
         for spot in self.panel_rows():
             if spot["kind"] != "here" and spot["call"] == self.spot:
+                self.clear()             # nothing of the station before stays
+                self.entry[self.row]["taken"] = spot["call"]
                 self.set_freq(spot["freq_hz"])
                 if (spot["kind"] == "stored" and spot["mode"] in TYPED_MODES
                         and spot["mode"] != self.mode()):
