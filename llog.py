@@ -2507,11 +2507,12 @@ class App:
         return "finish"
 
     def must_call(self, call):
-        """S&P with an exchange that was only filled in automatically: the
-        station has to be called before the QSO can be finished."""
+        """S&P with an exchange that was filled in automatically or came
+        back with a stored station: the station has to be called before the
+        QSO can be finished."""
         entry = self.entry[self.row]
-        return (self.esm_mode == "sp" and entry["auto"].get("exch") == call
-                and entry["esm_sent"] != call)
+        return (self.esm_mode == "sp" and entry["esm_sent"] != call
+                and call in (entry["auto"].get("exch"), entry.get("restored")))
 
     def esm_next(self):
         """What Enter would do now: (function keys it sends, text sent in
@@ -3495,6 +3496,7 @@ class App:
                         if value:
                             self.val[name] = value
                             entry["manual"][name] = spot["call"]
+                    entry["restored"] = spot["call"]
                 self.qrz.request(spot["call"])
                 self.msg = (f"Row {self.row}: {spot['call']} on "
                             f"{fmt_freq(spot['freq_hz'])}")

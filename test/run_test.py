@@ -662,6 +662,15 @@ appz.key(None, m.curses.KEY_PPAGE); assert appz.spot == "N3AA"
 appz.entry_key("\x7f"); appz.entry_key("Z")                     # callsign edited by hand: Enter is ESM again
 assert not appz.takes_spot() and appz.key_line()[1] == "Enter: F4"; appz.enter()
 assert sentz[n_cw:] == ["DA2IT"] and appz.val["call"] == "OK5ZZ" and appz.focus == EXZ
+# a stored station comes back with its exchange: in S&P it is still called first
+appz.clear(); appz.spot = ""; appz.manual_freq["A"] = appz.rig.freq["A"] = 14040000
+typez("OK7ST"); appz.focus = EXZ; typez("15"); appz.store_for_later(); assert appz.val["call"] == ""
+appz.manual_freq["A"] = appz.rig.freq["A"] = 14012000; n_cw = len(sentz); n_q = appz.log.count()
+appz.spot = "OK7ST"; appz.enter(); appz.rig.freq["A"] = 14040000
+assert (appz.val["call"], appz.val["exch"]) == ("OK7ST", "15") and appz.key_line()[1] == "Enter: F4"
+appz.enter(); assert sentz[n_cw:] == ["DA2IT"] and appz.log.count() == n_q and appz.focus == EXZ
+assert appz.key_line()[1] == "Enter: F2 + log"; appz.enter()
+assert sentz[n_cw:] == ["DA2IT", "TU 5NN 14"] and appz.log.rows()[-1]["call"] == "OK7ST"
 appz.clear(); appz.spot = ""; appz.view = "newest"; appz.esm_mode = "run"; appz.rig.online = False
 bad = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); bad["contest"]["exchange_prefill"] = "dok"
 try: m.App(bad, m.Log(os.path.join(work, "bad.db"))); assert False
