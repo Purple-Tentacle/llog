@@ -945,7 +945,7 @@ prefix (`EA8/DL1ABC` is Canary Islands); `/MM` has no country.
 | --- | --- | --- |
 | `call` | `OK/DA2IT` | Callsign for this contest, if it differs from the one in `config.ini` |
 | `run_f1` ... `sp_f10`, `esm_...` | | CW message keys and ESM settings, see "CW messages and ESM" |
-| `mode` | `RTTY` | Log every QSO with this mode, whatever the radio reports (useful when the radio is in a generic data mode). While a radio is connected, the entry rows and the header still show the mode the radio is really in, and the header adds `(logged as RTTY)` when the two differ |
+| `mode` | `RTTY` | Log every QSO with this mode, whatever the radio reports (useful when the radio is in a generic data mode). While a radio is connected, the entry rows and the header still show the mode the radio is really in, and when the two differ a warning appears above the entry rows, the mode in the row is highlighted and the header adds `(logged as RTTY)` |
 | `category_band`, `category_mode`, `category_power` | `ALL`, `RTTY`, `LOW` | Written as `CATEGORY-BAND` etc. into the Cabrillo header |
 | `category_assisted`, `category_overlay`, `category_station`, `category_transmitter` | `ASSISTED` | More `CATEGORY-...` lines of the Cabrillo header, for contests that ask for them; left out when empty |
 | `location`, `club`, `operators` | `DX` | The `LOCATION`, `CLUB` and `OPERATORS` lines of the Cabrillo header; left out when empty |

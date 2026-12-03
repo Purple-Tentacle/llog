@@ -589,7 +589,15 @@ assert app6.shown_mode() == "RTTY" and app6.mode_text() == "RTTY"               
 app6.rig.online, app6.rig.mode["A"] = True, "CW"
 assert app6.shown_mode() == "CW" and app6.mode_text() == "CW (logged as RTTY)" and app6.mode() == "RTTY"
 app6.rig.mode["A"] = "USB"; assert app6.mode_text() == "SSB (logged as RTTY)"       # AFSK through a sound card
-app6.rig.mode["A"] = "RTTY"; assert app6.mode_text() == "RTTY"
+assert app6.mode_warning() == "MODE: radio is in SSB, the contest file says RTTY - QSOs are logged as RTTY"
+drawn = []; app6.warn_attr, app6.good_attr = 7777, 0
+app6.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 203),
+    "addstr": lambda s, y, x, t, a=0: drawn.append((y, x, t, a)), "move": lambda s, *a: None,
+    "refresh": lambda s: None})())
+assert any("MODE: radio is in SSB" in t and a & 7777 == 7777 for y, x, t, a in drawn)       # shown as a warning
+assert any(t == "SSB  " and (y, x) == (35, 18) and a & 7777 == 7777 for y, x, t, a in drawn)  # and the mode of row A
+app6.rig.mode["A"] = "RTTY"; assert app6.mode_text() == "RTTY"; assert app6.mode_warning() == ""
+assert app3.mode_warning() == ""                                                  # no mode in the contest file: never
 app6.rig.mode["A"] = ""; assert app6.shown_mode() == "RTTY"                         # mode not known yet
 app6.rig.online = False
 app6.val["call"] = "OK2BBB"; assert app6.new_mult() == "OK, OK2BBB"

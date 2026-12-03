@@ -2319,6 +2319,15 @@ class App:
         shown, logged = self.shown_mode(), self.mode()
         return shown if shown == logged else f"{shown} (logged as {logged})"
 
+    def mode_warning(self, row=None):
+        """Warning text when the radio is in another mode than the contest
+        file sets, else ''."""
+        shown, logged = self.shown_mode(row), self.mode(row)
+        if shown == logged:
+            return ""
+        return (f"MODE: radio is in {shown}, the contest file says {logged} - "
+                f"QSOs are logged as {logged}")
+
     def default_rst(self, row=None):
         return "59" if self.mode(row) in ("SSB", "FM", "AM") else "599"
 
@@ -4004,12 +4013,19 @@ class App:
                      f"CQ zone {land['cq']}]")
         put(hh - 8, 1, line[:left_w - 1], curses.A_BOLD)
         dupe = self.dupe()
+        hint_x = 1
         if dupe:
-            put(hh - 7, 1, " " + self.dupe_text(dupe) + " ",
-                self.warn_attr | curses.A_BOLD)
+            hint = " " + self.dupe_text(dupe) + " "
+            put(hh - 7, 1, hint, self.warn_attr | curses.A_BOLD)
+            hint_x += len(hint) + 2
         elif self.new_mult():
-            put(hh - 7, 1, f" NEW MULTIPLIER: {self.new_mult()} ",
-                self.good_attr | curses.A_BOLD)
+            hint = f" NEW MULTIPLIER: {self.new_mult()} "
+            put(hh - 7, 1, hint, self.good_attr | curses.A_BOLD)
+            hint_x += len(hint) + 2
+        if self.mode_warning() and not self.edit:
+            # the radio is not in the mode the contest file sets
+            put(hh - 7, hint_x, (" " + self.mode_warning() + " ")[:max(left_w - hint_x, 0)],
+                self.warn_attr | curses.A_BOLD)
 
         # two entry rows, one per VFO
         put(h - 6, 1, "Row   Frequency  Mode")
@@ -4022,8 +4038,11 @@ class App:
             active = vfo == self.row and not self.edit
             put(line, 1, f"{'>' if vfo == self.row else ' '}{vfo}",
                 curses.A_REVERSE | curses.A_BOLD if vfo == self.row else 0)
-            put(line, 5, f"{fmt_freq(self.freq(vfo)):>11}  {self.shown_mode(vfo)[:5]:<5}",
+            put(line, 5, f"{fmt_freq(self.freq(vfo)):>11}  ",
                 curses.A_BOLD if vfo == self.row else 0)
+            put(line, 18, f"{self.shown_mode(vfo)[:5]:<5}",
+                self.warn_attr | curses.A_BOLD if self.mode_warning(vfo)
+                else curses.A_BOLD if vfo == self.row else 0)
             entry = self.entry[vfo]
             x = ENTRY_X
             for i, name in enumerate(FIELDS):
