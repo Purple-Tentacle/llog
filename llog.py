@@ -2305,6 +2305,20 @@ class App:
             return RIG_MODES.get(self.rig.mode[row], self.rig.mode[row])
         return self.manual_mode[row]
 
+    def shown_mode(self, row=None):
+        """The mode to display: the one the radio is really in while it is
+        connected, even when the contest file fixes the mode that is logged."""
+        row = row or self.row
+        if self.rig.online and self.rig.mode[row]:
+            return RIG_MODES.get(self.rig.mode[row], self.rig.mode[row])
+        return self.mode(row)
+
+    def mode_text(self):
+        """Mode for the header; says so when the QSO is logged with another
+        mode than the radio is in."""
+        shown, logged = self.shown_mode(), self.mode()
+        return shown if shown == logged else f"{shown} (logged as {logged})"
+
     def default_rst(self, row=None):
         return "59" if self.mode(row) in ("SSB", "FM", "AM") else "599"
 
@@ -3837,7 +3851,7 @@ class App:
         head = (f" {self.mycall} {self.cfg['contest']['contest']} | "
                 + ("RUN | " if self.esm_mode == "run" else "S&P | ") +
                 f"Row {self.row} {band_of(self.freq() or 0) or '-'} "
-                f"{self.mode()} | {rig} | {self.score_text()}"
+                f"{self.mode_text()} | {rig} | {self.score_text()}"
                 f"QSOs: {self.log.count()} | {utc} ")
         put(0, 0, head.ljust(w - 1), curses.A_REVERSE)
 
@@ -4008,7 +4022,7 @@ class App:
             active = vfo == self.row and not self.edit
             put(line, 1, f"{'>' if vfo == self.row else ' '}{vfo}",
                 curses.A_REVERSE | curses.A_BOLD if vfo == self.row else 0)
-            put(line, 5, f"{fmt_freq(self.freq(vfo)):>11}  {self.mode(vfo):<5}",
+            put(line, 5, f"{fmt_freq(self.freq(vfo)):>11}  {self.shown_mode(vfo)[:5]:<5}",
                 curses.A_BOLD if vfo == self.row else 0)
             entry = self.entry[vfo]
             x = ENTRY_X

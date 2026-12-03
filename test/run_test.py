@@ -584,6 +584,14 @@ assert m.qso_mults(sr6, "OK2BBB", "15", 14085000) == [("20m", "OK"), ("20m", "OK
 app6 = m.App(c6, m.Log(os.path.join(work, "ok.db")))
 app6.manual_freq["A"] = 14085000; app6.manual_mode["A"] = "SSB"
 assert app6.mode() == "RTTY" and app6.default_rst() == "599"     # mode = RTTY forces it
+# ... but the display shows what the radio is really in while one is connected
+assert app6.shown_mode() == "RTTY" and app6.mode_text() == "RTTY"                 # no radio: the contest mode
+app6.rig.online, app6.rig.mode["A"] = True, "CW"
+assert app6.shown_mode() == "CW" and app6.mode_text() == "CW (logged as RTTY)" and app6.mode() == "RTTY"
+app6.rig.mode["A"] = "USB"; assert app6.mode_text() == "SSB (logged as RTTY)"       # AFSK through a sound card
+app6.rig.mode["A"] = "RTTY"; assert app6.mode_text() == "RTTY"
+app6.rig.mode["A"] = ""; assert app6.shown_mode() == "RTTY"                         # mode not known yet
+app6.rig.online = False
 app6.val["call"] = "OK2BBB"; assert app6.new_mult() == "OK, OK2BBB"
 app6.val["exch"] = "15"; app6.enter()
 cab6 = os.path.join(work, "ok.cbr"); app6.log.export_cabrillo(cab6, c6); cab6 = open(cab6).read()
