@@ -39,11 +39,13 @@ def fake_client(conn):
                     conn.sendall(b"RPRT -5\n"); continue
                 conn.sendall(b"1\n" if time.time() < state.get("tx", 0) else b"0\n")
             elif line == "w TQ; f;":               # the probe before RTTY text is sent
-                conn.sendall(b"TQ0;\n")
+                time.sleep(state.get("raw_delay", 0))    # the real rigctld takes 2 s here
+                conn.sendall(b"TQ0;\x00")
             elif line.endswith("TB;") and line.startswith("w "):
                 # a KX2 in RTTY: KY text goes into a 9 character buffer that
                 # empties while we are asked; TB returns decoded text
                 if line.startswith("w KY "):
+                    time.sleep(state.get("raw_delay", 0))
                     chunk = line[5:-4]
                     state["rtty_sent"] = state.get("rtty_sent", "") + chunk
                     state["rtty_buf"] = state.get("rtty_buf", "") + chunk
@@ -54,7 +56,7 @@ def fake_client(conn):
                     state["tx"] = 0                    # end of the over
                 state["rtty_buf"] = buf
                 text, state["rtty_rx"] = state.get("rtty_rx", "")[:40], state.get("rtty_rx", "")[40:]
-                conn.sendall(f"TB{min(len(buf), 9)}{len(text):02d}{text};\n".encode("latin-1"))
+                conn.sendall(f"TB{min(len(buf), 9)}{len(text):02d}{text};\x00".encode("latin-1"))
             elif line.startswith("w "):
                 if line.startswith("w SWT11;") and state.get("recorded", True):
                     state["tx"] = time.time() + 2      # a voice memory plays for 2 s
@@ -195,12 +197,13 @@ state["recorded"] = True
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
 # KX2 in RTTY: two lines above the entry rows, decoded text and a line to send text
 was_mode = state["mode"]["A"]; state["mode"]["A"] = "RTTY"; state["rtty_rx"] = "CQ CQ DE K1ABC K1ABC\r\nPSE K;"
-pump(3.0); txt = screen
+state["raw_delay"] = 2.1                 # as measured on the KX2: raw replies with text arrive after 2 s
+pump(5.0); txt = screen
 assert b"CQ CQ DE K1ABC K1ABC PSE K;" in txt and b"(Alt-T: type text to send)" in txt and b"Alt-T: RTTY text line" in txt
 assert "w TQ; f;" in state["cmds"] and "w TB;" in state["cmds"]
 send("\x1bt", 0.5); assert b"RTTY text: Enter sends" in screen
 send("k1abc de da2it; 599 14 k\r", 0.5)
-pump(6.0)
+pump(12.0); state["raw_delay"] = 0
 assert state["rtty_sent"] == "K1ABC DE DA2IT 599 14 K\x04", repr(state["rtty_sent"])   # ';' never reaches the radio
 assert "w KY K1ABC DE D;TB;" in state["cmds"] and state["tx"] == 0
 send("test test test test test test\r", 0.3); send("\x1b", 1.5)              # Esc stops a running text

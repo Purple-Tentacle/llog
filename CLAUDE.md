@@ -52,9 +52,12 @@ it up in a new session. The user documentation is `README.md`.
 Row switching by retune, radio detection, CW sending with the message keys,
 voice memories 1 and 2 (`SWT11;SWT19;` and `SWT11;SWT27;`), stopping with
 Hamlib's "PTT off", repeated CQ on F11, ESM in Run and S&P. In RTTY (FSK D)
-rigctld reports the mode as `RTTY`, and `w TB;` returns the decoded text;
-sending RTTY text through rigctld (`w KY ...;TB;`) is not verified yet. The
-IC-705 has not run with llog at all.
+rigctld reports the mode as `RTTY`, and `w TB;` returns the decoded text.
+`w KY TEST;TB;` sent over a raw socket reaches the radio as a whole and is
+transmitted, and the radio went back to receive by itself; rigctld handed
+the reply (`TB300;` followed by a NUL byte, not a line feed) on only after
+2 seconds. Sending from llog's RTTY line is not confirmed yet. The IC-705
+has not run with llog at all.
 
 ## Things learned the hard way
 

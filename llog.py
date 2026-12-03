@@ -1066,8 +1066,10 @@ class Rig(threading.Thread):
     @staticmethod
     def _rtty_ask(sock, line, kind="line", idle=0.4):
         """One command on the RTTY connection. kind 'tb': a TB reply, read
-        by its length; 'all': everything that comes within the idle time."""
-        sock.settimeout(2)
+        by its length; 'all': everything that comes within the idle time.
+        rigctld can take over two seconds to hand a raw reply on, and ends
+        it with a NUL byte or a line feed."""
+        sock.settimeout(6)
         sock.sendall((line + "\n").encode("latin-1"))
         text = ""
         while True:
@@ -1077,7 +1079,7 @@ class Rig(threading.Thread):
                 break
             if not chunk:
                 raise OSError("rigctld closed the connection")
-            text += chunk.decode("latin-1")
+            text += chunk.decode("latin-1").replace("\x00", "\n")
             if kind == "line" and text.endswith("\n"):
                 break
             if kind == "tb" and (tb_complete(text) or (
