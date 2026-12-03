@@ -256,11 +256,17 @@ Recording is done on the radio:
   default).
 - **Other radios:** work if Hamlib supports `send_voice_mem` for them.
 
-### RTTY text with the KX2
+### RTTY with the KX2
 
 The KX2 can decode RTTY and send text in RTTY by itself. When a KX2 is
-connected and in RTTY (DATA mode, FSK D), llog shows two lines directly
-above the entry rows:
+connected and in RTTY (DATA mode, FSK D), llog uses that in two ways.
+
+**Message keys and ESM.** F1 to F10 and ESM work as in CW and send the same
+texts, as RTTY: the message keys of the contest file (`run_f1` ...), with
+the same placeholders. The only difference is the report: `{RST}` is sent as
+`599`, not as `5NN`. F11 (repeated CQ) is for CW and SSB only.
+
+**Two lines directly above the entry rows:**
 
 ```
  RX  RYRYRY CQ CQ TEST DE K1ABC K1ABC K1ABC PSE K
@@ -270,26 +276,31 @@ above the entry rows:
 - **RX** is the text the radio decodes, as one running line; the newest
   text is at the right end. Without a signal the decoder produces random
   characters from the noise, as on the radio's own display.
-- **TX** is a line to send text. Alt-T moves the cursor there. Type the
-  text and press Enter: the line is sent and the radio returns to receive
-  when it is out. Letters, digits, space and `. , ? / -` can be sent;
-  other characters are not accepted. While text goes out, the TX label is
-  highlighted and the line shows what is still to come.
-- **Esc** stops a transmission at once. With nothing being sent, it clears
-  the line, and on an empty line it takes the cursor back to the QSO row;
-  Alt-T or Tab does that too.
+- **TX** is a line for free text. Cursor up or Alt-T moves the cursor there
+  from the QSO row. Type the text and press Enter: the line is sent, the
+  cursor goes back to the QSO row, and the radio returns to receive when
+  the text is out. Cursor down, Tab or Alt-T leave the line without
+  sending; cursor up once more goes on to the QSO list, to edit a QSO.
+- Letters, digits, space and `. , ? / -` can be sent; other characters are
+  not accepted in the line and are left out of a message. While text goes
+  out, the TX label is highlighted and the line shows what is still to
+  come.
+- **Esc** stops a transmission at once, from the QSO row as well. In the
+  text line with nothing being sent, it clears the line, and on an empty
+  line it takes the cursor back to the QSO row.
 
 The lines appear and disappear with the mode; nothing has to be switched on.
-They are shown for the KX2 only. The message keys F1 to F10 and ESM do not
-send in RTTY; Enter in the QSO row just logs.
+All of this is for the KX2 only; with another radio in RTTY, Enter just
+logs.
 
 How it works: llog asks the radio for decoded text about three times a
 second and hands over text to send ten characters at a time, the way the
-ZeroRTTY app does, but through rigctld. Before the first text is sent, llog
-checks once that the installed rigctld passes a text with spaces to the
-radio unchanged; if not, it sends nothing and says so. Decoded text that
-contains a `;` can lose the few characters behind it, because rigctld stops
-reading there.
+ZeroRTTY app does, but through rigctld. rigctld needs about two seconds for
+each of these pieces, so the frequency display lags while text goes out.
+Before the first text is sent, llog checks once that the installed rigctld
+passes a text with spaces to the radio unchanged; if not, it sends nothing
+and says so. Decoded text that contains a `;` can lose the few characters
+behind it, because rigctld stops reading there.
 
 ### ESM ("Enter sends message")
 
@@ -937,7 +948,7 @@ line above it the CW message keys.
 | Key | Action |
 | --- | --- |
 | Enter | Log the QSO. In CW with ESM on: send the messages of the QSO first (see "CW messages and ESM") |
-| Alt-T | RTTY text line (KX2 in RTTY): type text and send it with Enter |
+| Alt-T, or cursor up from the QSO row | RTTY text line (KX2 in RTTY): type text and send it with Enter |
 | F1 to F10 | Send a CW message; F11 repeats the CQ with a pause; F12 clears the entry row |
 | Tab / Shift-Tab | Next / previous field |
 | Space | Jump from callsign to exchange |

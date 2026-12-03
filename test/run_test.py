@@ -199,20 +199,29 @@ assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
 was_mode = state["mode"]["A"]; state["mode"]["A"] = "RTTY"; state["rtty_rx"] = "CQ CQ DE K1ABC K1ABC\r\nPSE K;"
 state["raw_delay"] = 2.1                 # as measured on the KX2: raw replies with text arrive after 2 s
 pump(5.0); txt = screen
-assert b"CQ CQ DE K1ABC K1ABC PSE K;" in txt and b"(Alt-T: type text to send)" in txt and b"Alt-T: RTTY text line" in txt
+assert b"CQ CQ DE K1ABC K1ABC PSE K;" in txt and b"(Up or Alt-T: type text to send)" in txt and b"Enter: F1" in txt
 assert "w TQ; f;" in state["cmds"] and "w TB;" in state["cmds"]
 send("\x1bt", 0.5); assert b"RTTY text: Enter sends" in screen
 send("k1abc de da2it; 599 14 k\r", 0.5)
 pump(12.0); state["raw_delay"] = 0
 assert state["rtty_sent"] == "K1ABC DE DA2IT 599 14 K\x04", repr(state["rtty_sent"])   # ';' never reaches the radio
 assert "w KY K1ABC DE D;TB;" in state["cmds"] and state["tx"] == 0
-send("test test test test test test\r", 0.3); send("\x1b", 1.5)              # Esc stops a running text
+send("\x1bt", 0.3); send("test test test test test test\r", 0.3); send("\x1b", 1.5)   # Esc stops a running text
 assert "T 0" in state["cmds"] and b"sending stopped." in screen and len(state["rtty_sent"]) < 24 + 29
 state["tx"] = 0; state["rtty_buf"] = ""; n_t0 = state["cmds"].count("T 0")
-state["no_eot"] = True; state["rtty_sent"] = ""; send("ee\r", 0.3); pump(7.0)   # radio stays on transmit: PTT off
+state["no_eot"] = True; state["rtty_sent"] = ""; send("\x1bt", 0.3); send("ee\r", 0.3); pump(7.0)   # radio stays on transmit: PTT off
 assert state["rtty_sent"] == "EE\x04" and state["cmds"].count("T 0") == n_t0 + 1 and b"stayed on transmit" in screen
 state["no_eot"] = False; state["tx"] = 0
 send("\x1b", 0.3); send("\x1b", 0.5)        # leaves the line: the QSO typed next must land in the call field
+# the message keys and ESM send in RTTY too, with 599 instead of 5NN; nothing goes through the CW command
+state["rtty_sent"] = ""; send("\x1bOP", 0.3); pump(5.0)                    # F1
+assert state["rtty_sent"] == "CQ TEST DA2IT DA2IT K\x04", repr(state["rtty_sent"])
+state["rtty_sent"] = ""; send("ok9rt\r", 0.3); pump(4.0)                   # ESM, Run: his call + exchange
+assert state["rtty_sent"] == "OK9RT 599 N99\x04", repr(state["rtty_sent"])
+send("\x1b", 0.5)                                                           # the row is cleared, nothing logged
+state["rtty_sent"] = ""; send("\x1bOA", 0.3); send("hi\r", 0.3); pump(2.5)     # Up: text line; Enter sends and goes back
+assert state["rtty_sent"] == "HI\x04"; send("zz", 0.3); send("\x7f\x7f", 0.3) # typing lands in the call field again
+send("\x1b[23~", 0.5); assert b"CW and SSB only" in screen                   # F11 does not repeat in RTTY
 state["mode"]["A"] = was_mode; pump(2.5); n_tb = state["cmds"].count("w TB;")
 pump(1.5); assert state["cmds"].count("w TB;") == n_tb       # not in RTTY: the radio is not asked for text
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
@@ -1027,8 +1036,9 @@ assert m.parse_tb("TB040AB;\n") == (0, "AB;") and not m.tb_complete("TB040AB;") 
 assert m.raw_takes_spaces("TQ0;\n") and not m.raw_takes_spaces("TQ0;\n14025000\n") and not m.raw_takes_spaces("RPRT -1\n")
 was_model = appr.rig.model
 appr.rig.model, appr.rig.mode["A"] = "KX2", "RTTY"; appr.rig.rtty_enable = lambda on: None
-assert appr.rtty_shown() and lit() == ([], "Alt-T: RTTY text line, Enter logs")
-assert [t for t, _ in appr.key_line()[0]] == [" RUN ", " F12 Wipe "]
+assert appr.rtty_shown() and lit() == (["F1"], "Enter: F1")       # message keys and ESM as in CW
+shown_keys = [t for t, _ in appr.key_line()[0]]
+assert " F1 CQ " in shown_keys and " F10 Call? " in shown_keys and not any("F11" in t for t in shown_keys)
 appr.rig._rtty_rx = "ABC\r\nDEF\x07"; appr.rtty_tick(); assert appr.rtty_rx == "ABC DEF "
 appr.key(None, "ALT-T"); assert appr.rtty_focus
 for ch in "ab;c\x7f": appr.key(None, ch)
@@ -1036,8 +1046,27 @@ assert appr.rtty_line == "AB" and appr.val["call"] == ""             # typing go
 appr.rig.rtty_note = "x"; appr.key(None, "\r"); assert "not sent: x" in appr.msg and appr.rtty_line == "AB"
 appr.rig.rtty_note = ""; appr.key(None, "\r")
 assert appr.rig._rtty_queue == "AB\x04" and appr.rtty_line == "" and appr.rig.rtty_busy() and appr.rig.rtty_left() == "AB"
-appr.key(None, "\x1b"); assert appr.rig._rtty_queue == "" and appr.rig._rtty_stop and appr.rtty_focus
-appr.rig._rtty_stop = False; appr.key(None, "\x1b"); assert not appr.rtty_focus
+assert not appr.rtty_focus                                           # sent: back in the QSO row
+appr.key(None, "\x1b"); assert appr.rig._rtty_queue == "" and appr.rig._rtty_stop    # Esc there stops it too
+appr.rig._rtty_stop = False
+UPK, DOWNK = m.curses.KEY_UP, m.curses.KEY_DOWN
+appr.key(None, UPK); assert appr.rtty_focus and not appr.edit         # Up: QSO row -> text line
+appr.key(None, DOWNK); assert not appr.rtty_focus                     # Down: back
+appr.key(None, UPK); appr.key(None, UPK); assert not appr.rtty_focus and appr.edit   # Up again: the QSO list
+appr.key(None, "\x1b"); assert not appr.edit
+appr.key(None, UPK); appr.key(None, "x"); appr.key(None, "\x1b"); appr.key(None, "\x1b"); assert not appr.rtty_focus
+# message keys and ESM in RTTY: the CW texts, sent as RTTY, with 599 for 5NN
+del sent_cw[:]; n_r = appr.log.count(); EXR = m.FIELDS.index("exch")
+appr.fkey(1); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT K\x04" and "RTTY: CQ TEST" in appr.msg
+appr.fkey(4); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT K DA2IT\x04"    # added while waiting: one over
+appr.rig._rtty_queue = ""
+for ch in "DL7RY": appr.key(None, ch)
+assert lit() == (["F2", "F5"], "Enter: F5+F2"); appr.enter()
+assert appr.rig._rtty_queue == f"DL7RY 599 {appr.exch_sent()}\x04" and appr.focus == EXR and appr.log.count() == n_r
+appr.rig._rtty_queue = ""; appr.val["exch"] = "N01"; assert lit()[1] == "Enter: F3 + log"; appr.enter()
+assert appr.rig._rtty_queue == "TU DA2IT\x04" and appr.log.count() == n_r + 1 and not sent_cw
+assert appr.log.rows()[-1]["mode"] == "RTTY" and appr.log.rows()[-1]["rst_s"] == "599"
+appr.rig._rtty_queue = ""; appr.key(None, F11); assert not appr.cq_auto and "CW and SSB only" in appr.msg
 appr.key(None, "d"); assert appr.val["call"] == "D"; appr.key(None, "\x7f")
 appr.rig.model = "IC-705"; assert not appr.rtty_shown(); appr.key(None, "ALT-T")
 assert not appr.rtty_focus and "needs a KX2" in appr.msg and lit() == ([], "No messages in RTTY, Enter logs")

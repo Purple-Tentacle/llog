@@ -1042,7 +1042,9 @@ class Rig(threading.Thread):
         text = rtty_text(text)
         if text.strip() and not self.rtty_note:
             with self._rtty_lock:
-                self._rtty_queue += text + RTTY_EOT
+                # text added while some is still waiting joins that over
+                waiting = self._rtty_queue.rstrip(RTTY_EOT)
+                self._rtty_queue = (waiting + " " if waiting else "") + text + RTTY_EOT
             return text
         return ""
 
@@ -2455,7 +2457,9 @@ class App:
 
     def message_text(self, template):
         """CW message with its placeholders filled in."""
-        report = (self.val["rst_s"] or self.default_rst()).replace("9", "N")
+        report = self.val["rst_s"] or self.default_rst()
+        if not self.rtty_shown():
+            report = report.replace("9", "N")     # CW: 5NN; RTTY sends 599
         values = {"MYCALL": self.mycall, "CALL": self.val["call"],
                   "EXCH": self.exch_sent(), "RST": report}
         text = re.sub(r"\{(\w+)\}",
@@ -2464,6 +2468,11 @@ class App:
 
     def cw_ready(self):
         return self.rig.online and (self.rig.mode.get(self.row) or "") in ("CW", "CWR")
+
+    def text_ready(self):
+        """Whether the message keys and ESM can send text now: in CW, and in
+        RTTY with a KX2, which sends the same texts as RTTY."""
+        return self.cw_ready() or self.rtty_shown()
 
     VOICE_MODES = ("USB", "LSB", "AM", "FM")
 
@@ -2525,6 +2534,13 @@ class App:
             return False
         if not self.rig.online:
             self.msg = "Rig offline - cannot send CW."
+        elif self.rtty_shown():
+            sent = self.rig.rtty_send(text)
+            if sent:
+                self.msg = f"RTTY: {sent} ...  (Esc stops)"
+                return True
+            self.msg = "RTTY text not sent: " + (
+                self.rig.rtty_note or "nothing in it can be sent")
         elif raw_mode not in ("CW", "CWR"):
             self.msg = f"Radio is in {raw_mode or 'an unknown mode'}, not CW - nothing sent."
         else:
@@ -2583,7 +2599,7 @@ class App:
             return
         self.rtty_focus = not self.rtty_focus
         self.msg = ("RTTY text: Enter sends the line, Esc stops sending or "
-                    "leaves, Alt-T back to the QSO row."
+                    "leaves, Down or Alt-T back to the QSO row."
                     if self.rtty_focus else f"Row {self.row}")
 
     def rtty_key(self, ch):
@@ -2594,6 +2610,7 @@ class App:
             if sent:
                 self.msg = f"RTTY: {sent} ...  (Esc stops)"
                 self.rtty_line = ""
+                self.rtty_focus = False          # back to the QSO row
             else:
                 self.msg = "RTTY text not sent: " + (
                     self.rig.rtty_note or "nothing in it can be sent")
@@ -2627,6 +2644,8 @@ class App:
         if self.cq_auto:
             self.cq_auto = False
             self.msg = "Auto CQ off."
+        elif self.rtty_shown():
+            self.msg = "Auto CQ works in CW and SSB only."
         elif self.esm_mode != "run":
             self.msg = "Auto CQ works in Run only (Alt-M, then S)."
         elif not self.voice_ready() and not self.fkeys["run"][1][1]:
@@ -2680,7 +2699,7 @@ class App:
 
     def enter(self):
         call = self.val["call"]
-        esm = self.enter_sends() and self.cw_ready()
+        esm = self.enter_sends() and self.text_ready()
         if self.takes_spot() and self.spot_take():
             pass
         elif self.voice_next():
@@ -2816,7 +2835,7 @@ class App:
         the end. Keys that Enter would send now (ESM) are highlighted."""
         keys, note = [], ""
         if self.enter_sends() and not self.edit:
-            if self.cw_ready():
+            if self.text_ready():
                 keys, prefix, logs, note = self.esm_next()
                 names = "+".join(f"F{n}" for n in keys
                                  if self.fkeys[self.esm_mode][n][1])
@@ -2824,19 +2843,16 @@ class App:
                     x for x in (names, "log" if logs else "", note) if x) or "-")
             elif not self.rig.online:
                 note = "Rig offline: no messages, Enter logs"
-            elif self.rtty_shown():
-                note = "Alt-T: RTTY text line, Enter logs"
             else:
                 raw = self.rig.mode.get(self.row) or "this mode"
                 note = f"No messages in {raw}, Enter logs"
         mode = "RUN" if self.esm_mode == "run" else "S&P"
         segments = [(f" {mode} ", False)]
-        voice, cw = self.voice_ready(), self.cw_ready()
+        voice, cw = self.voice_ready(), self.text_ready()
         if self.rtty_focus:
-            note = "RTTY text: Enter sends, Esc stops or leaves, Alt-T back"
+            keys, note = [], "RTTY text: Enter sends, Esc stops or leaves, Down back"
         if not (voice or cw) and not note:       # ESM off: still say why
             note = ("Rig offline: no messages" if not self.rig.online else
-                    "Alt-T: RTTY text line" if self.rtty_shown() else
                     f"No messages in {self.rig.mode.get(self.row) or 'this mode'}")
         if voice:
             keys = [self.voice_next()]
@@ -2850,7 +2866,7 @@ class App:
                                  number in keys))
             elif template and cw:
                 segments.append((f" F{number} {label} ", number in keys))
-        if self.esm_mode == "run" and (cw or voice):
+        if self.esm_mode == "run" and (self.cw_ready() or voice):
             segments.append((f" F11 Auto CQ {self.cq_pause():g}s ", self.cq_auto))
         segments.append((" F12 Wipe ", False))
         return segments, note
@@ -3436,6 +3452,7 @@ class App:
             self.msg = "Cleared."
             if self.rig.rtty_busy():             # RTTY text is going out
                 self.rig.rtty_abort()
+                self.msg = "Cleared. RTTY sending stopped."
             elif self.rig.voice_busy:            # a voice memory is playing
                 self.rig.stop_voice()
             elif time.time() < self.cw_until:    # a CW message may still be running
@@ -3504,9 +3521,17 @@ class App:
         elif ch == curses.KEY_PPAGE:
             self.spot_step(-1)
         elif ch == curses.KEY_UP:
-            self.select(-1)
+            # with the RTTY lines: QSO row -> text line -> QSO list
+            if self.rtty_shown() and not self.edit and not self.rtty_focus:
+                self.rtty_toggle()
+            else:
+                self.rtty_focus = False
+                self.select(-1)
         elif ch == curses.KEY_DOWN:
-            self.select(+1)
+            if self.rtty_focus and not self.edit:
+                self.rtty_toggle()
+            else:
+                self.select(+1)
         elif ch == "ALT-D":
             rows = [self.edit or self.log.newest()]
             if rows[0]:
@@ -4014,7 +4039,7 @@ class App:
             else:
                 put(h - 7, 5, (f"sending, {len(left)} characters to go: {left}"
                                if left else "sending ..." if sending else
-                               self.rtty_line or "(Alt-T: type text to send)"
+                               self.rtty_line or "(Up or Alt-T: type text to send)"
                                )[:room], curses.A_UNDERLINE if self.rtty_line
                     and not sending else 0)
         if self.prompt:
