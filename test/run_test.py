@@ -38,6 +38,23 @@ def fake_client(conn):
                 if state["t"] % 4 == 0:
                     conn.sendall(b"RPRT -5\n"); continue
                 conn.sendall(b"1\n" if time.time() < state.get("tx", 0) else b"0\n")
+            elif line == "w TQ; f;":               # the probe before RTTY text is sent
+                conn.sendall(b"TQ0;\n")
+            elif line.endswith("TB;") and line.startswith("w "):
+                # a KX2 in RTTY: KY text goes into a 9 character buffer that
+                # empties while we are asked; TB returns decoded text
+                if line.startswith("w KY "):
+                    chunk = line[5:-4]
+                    state["rtty_sent"] = state.get("rtty_sent", "") + chunk
+                    state["rtty_buf"] = state.get("rtty_buf", "") + chunk
+                    state["tx"] = time.time() + 3600
+                buf = state.get("rtty_buf", "")[3:]
+                if state.get("rtty_buf") and not buf and (
+                        "\x04" in state["rtty_sent"] and not state.get("no_eot")):
+                    state["tx"] = 0                    # end of the over
+                state["rtty_buf"] = buf
+                text, state["rtty_rx"] = state.get("rtty_rx", "")[:40], state.get("rtty_rx", "")[40:]
+                conn.sendall(f"TB{min(len(buf), 9)}{len(text):02d}{text};\n".encode("latin-1"))
             elif line.startswith("w "):
                 if line.startswith("w SWT11;") and state.get("recorded", True):
                     state["tx"] = time.time() + 2      # a voice memory plays for 2 s
@@ -176,6 +193,25 @@ state["recorded"] = False; send("\x1b[23~", 0.5); pump(5.0)               # empt
 assert state["cmds"].count("w SWT11;SWT19;") == 5 and b"did not transmit" in screen and b"Auto CQ off" in screen
 state["recorded"] = True
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
+# KX2 in RTTY: two lines above the entry rows, decoded text and a line to send text
+was_mode = state["mode"]["A"]; state["mode"]["A"] = "RTTY"; state["rtty_rx"] = "CQ CQ DE K1ABC K1ABC\r\nPSE K;"
+pump(3.0); txt = screen
+assert b"CQ CQ DE K1ABC K1ABC PSE K;" in txt and b"(Alt-T: type text to send)" in txt and b"Alt-T: RTTY text line" in txt
+assert "w TQ; f;" in state["cmds"] and "w TB;" in state["cmds"]
+send("\x1bt", 0.5); assert b"RTTY text: Enter sends" in screen
+send("k1abc de da2it; 599 14 k\r", 0.5)
+pump(6.0)
+assert state["rtty_sent"] == "K1ABC DE DA2IT 599 14 K\x04", repr(state["rtty_sent"])   # ';' never reaches the radio
+assert "w KY K1ABC DE D;TB;" in state["cmds"] and state["tx"] == 0
+send("test test test test test test\r", 0.3); send("\x1b", 1.5)              # Esc stops a running text
+assert "T 0" in state["cmds"] and b"sending stopped." in screen and len(state["rtty_sent"]) < 24 + 29
+state["tx"] = 0; state["rtty_buf"] = ""; n_t0 = state["cmds"].count("T 0")
+state["no_eot"] = True; state["rtty_sent"] = ""; send("ee\r", 0.3); pump(7.0)   # radio stays on transmit: PTT off
+assert state["rtty_sent"] == "EE\x04" and state["cmds"].count("T 0") == n_t0 + 1 and b"stayed on transmit" in screen
+state["no_eot"] = False; state["tx"] = 0
+send("\x1b", 0.3); send("\x1b", 0.5)        # leaves the line: the QSO typed next must land in the call field
+state["mode"]["A"] = was_mode; pump(2.5); n_tb = state["cmds"].count("w TB;")
+pump(1.5); assert state["cmds"].count("w TB;") == n_tb       # not in RTTY: the radio is not asked for text
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
 send("dk2xyz\t"); send("57\t"); send("55\t"); send("nm\t"); send("jo40\r")   # QSO 2 with RSTs and locator
 send("oops1x\r"); send("\x1bd"); send("y")                     # QSO 3, Alt-D delete
@@ -981,6 +1017,30 @@ saved.read(os.path.join(cdir, "config.ini")); assert saved["cluster"]["telnet_wi
 appr.menu_key("w"); assert appr.telnet_window()
 appr.menu_key("\x1b"); assert len(appr.menus) == 1 and appr.menus[0]["index"] == 7
 appr.menu_key("\x1b"); assert not appr.menus
+# the RTTY lines: only with a KX2 in RTTY
+assert m.rtty_text("cq de da2it; <test> @ 5nn/14?") == "CQ DE DA2IT TEST  5NN/14?"
+assert m.parse_tb("TB305ABCDE;\n") == (3, "ABCDE") and m.parse_tb("TB000;\n") == (0, "") and m.parse_tb("RPRT -5\n") is None
+assert m.parse_tb("TB040AB;\n") == (0, "AB;") and not m.tb_complete("TB040AB;") and m.tb_complete("TB002AB;")
+assert m.raw_takes_spaces("TQ0;\n") and not m.raw_takes_spaces("TQ0;\n14025000\n") and not m.raw_takes_spaces("RPRT -1\n")
+was_model = appr.rig.model
+appr.rig.model, appr.rig.mode["A"] = "KX2", "RTTY"; appr.rig.rtty_enable = lambda on: None
+assert appr.rtty_shown() and lit() == ([], "Alt-T: RTTY text line, Enter logs")
+assert [t for t, _ in appr.key_line()[0]] == [" RUN ", " F12 Wipe "]
+appr.rig._rtty_rx = "ABC\r\nDEF\x07"; appr.rtty_tick(); assert appr.rtty_rx == "ABC DEF "
+appr.key(None, "ALT-T"); assert appr.rtty_focus
+for ch in "ab;c\x7f": appr.key(None, ch)
+assert appr.rtty_line == "AB" and appr.val["call"] == ""             # typing goes to the RTTY line
+appr.rig.rtty_note = "x"; appr.key(None, "\r"); assert "not sent: x" in appr.msg and appr.rtty_line == "AB"
+appr.rig.rtty_note = ""; appr.key(None, "\r")
+assert appr.rig._rtty_queue == "AB\x04" and appr.rtty_line == "" and appr.rig.rtty_busy() and appr.rig.rtty_left() == "AB"
+appr.key(None, "\x1b"); assert appr.rig._rtty_queue == "" and appr.rig._rtty_stop and appr.rtty_focus
+appr.rig._rtty_stop = False; appr.key(None, "\x1b"); assert not appr.rtty_focus
+appr.key(None, "d"); assert appr.val["call"] == "D"; appr.key(None, "\x7f")
+appr.rig.model = "IC-705"; assert not appr.rtty_shown(); appr.key(None, "ALT-T")
+assert not appr.rtty_focus and "needs a KX2" in appr.msg and lit() == ([], "No messages in RTTY, Enter logs")
+appr.rig.model = "KX2"; appr.key(None, "ALT-T"); appr.rig.mode["A"] = "CW"; appr.rtty_tick()
+assert not appr.rtty_focus and not appr.rtty_shown()                 # leaving RTTY closes the line
+appr.rig.model = was_model
 # voice memories in SSB: F1 = memory 1 (Run), F4 = memory 2
 voiced = []; appr.rig.mode["A"] = "USB"
 def fake_voice(n): voiced.append(n); appr.rig.voice_busy = True

@@ -534,6 +534,47 @@ def cw_seconds(text, wpm):
     return units * 1.2 / (wpm or CW_WPM_UNKNOWN)
 
 
+RTTY_CHARS = set("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,?/-")
+RTTY_EOT = "\x04"      # in a KY text: end of the over, back to receive
+
+
+def rtty_text(text):
+    """Text as the KX2 can send it in RTTY: upper case, and nothing that
+    would end or change the radio's KY command (; < > @ and the like)."""
+    return "".join(ch for ch in text.upper() if ch in RTTY_CHARS)
+
+
+def parse_tb(reply):
+    """Reply of an Elecraft radio to TB; ('TBtrrs;': t characters still to
+    be sent, rr the length of the decoded text s) as (t, text), or None.
+    rigctld stops reading at the first ';', so decoded text that contains
+    one arrives cut off after it; what is there is used."""
+    reply = reply[:-1] if reply.endswith("\n") else reply
+    at = reply.find("TB")
+    if at < 0 or not reply[at + 2:at + 5].isdigit() or len(reply) < at + 5:
+        return None
+    count = int(reply[at + 3:at + 5])
+    return int(reply[at + 2]), reply[at + 5:at + 5 + count]
+
+
+def tb_complete(reply):
+    """Whether a TB reply read so far is all rigctld will send."""
+    at = reply.find("TB")
+    if at < 0 or len(reply) < at + 5 or not reply[at + 2:at + 5].isdigit():
+        return False
+    return len(reply) >= at + 5 + int(reply[at + 3:at + 5]) + 1
+
+
+def raw_takes_spaces(answer):
+    """Checks the answer to the probe 'w TQ; f;'. A rigctld that hands the
+    whole line to the radio answers with the radio's TQ reply only. One that
+    takes just the first word runs 'f' as a command of its own and prints a
+    frequency; text with spaces must not be sent through that one."""
+    lines = [line.strip() for line in answer.splitlines()]
+    return any(line.startswith("TQ") for line in lines) and not any(
+        line.isdigit() and len(line) >= 5 for line in lines)
+
+
 def ascii_only(text):
     return unicodedata.normalize("NFKD", text or "").encode(
         "ascii", "ignore").decode()
@@ -800,6 +841,9 @@ class Rig(threading.Thread):
         self.online = False
         self.error = ""
         self.tune_info = ""                     # result of the last tune()
+        self._rtty_lock = threading.Lock()
+        self._rtty_queue = ""      # text waiting to go to the radio
+        self._rtty_rx = ""         # decoded text not yet taken by the UI
         self.model = ""                         # radio name reported by rigctld
         self._todo = queue.Queue()
         self._lock = threading.Lock()
@@ -976,6 +1020,134 @@ class Rig(threading.Thread):
             self.tune_info = "Voice message stopped."
         except OSError as exc:
             self.tune_info = f"Voice message not stopped: {exc}"
+
+    # ---- RTTY with the KX2: the radio decodes and sends the text itself.
+    # Decoded text is fetched with TB; and text is handed over with KY, a few
+    # characters at a time, as the ZeroRTTY app does - here through rigctld.
+    rtty = False           # set by the UI while the RTTY lines are shown
+    rtty_note = ""         # why text cannot be sent, if so
+    _rtty_started = False
+    _rtty_tx = False       # text went out and the over is not finished
+    _rtty_stop = False     # stop transmitting now
+    _rtty_pending = 0      # characters waiting in the radio (0 to 9)
+
+    def rtty_enable(self, on):
+        self.rtty = on
+        if on and not self._rtty_started:
+            self._rtty_started = True
+            threading.Thread(target=self._rtty_loop, daemon=True).start()
+
+    def rtty_send(self, text):
+        """Queues a text and the end of the over. Returns what will go out."""
+        text = rtty_text(text)
+        if text.strip() and not self.rtty_note:
+            with self._rtty_lock:
+                self._rtty_queue += text + RTTY_EOT
+            return text
+        return ""
+
+    def rtty_abort(self):
+        with self._rtty_lock:
+            self._rtty_queue = ""
+        self._rtty_stop = True
+
+    def rtty_busy(self):
+        return bool(self._rtty_queue) or self._rtty_tx
+
+    def rtty_left(self):
+        """Text that has not been handed to the radio yet."""
+        return self._rtty_queue.replace(RTTY_EOT, "")
+
+    def rtty_take(self):
+        with self._rtty_lock:
+            text, self._rtty_rx = self._rtty_rx, ""
+        return text
+
+    @staticmethod
+    def _rtty_ask(sock, line, kind="line", idle=0.4):
+        """One command on the RTTY connection. kind 'tb': a TB reply, read
+        by its length; 'all': everything that comes within the idle time."""
+        sock.settimeout(2)
+        sock.sendall((line + "\n").encode("latin-1"))
+        text = ""
+        while True:
+            try:
+                chunk = sock.recv(4096)
+            except socket.timeout:
+                break
+            if not chunk:
+                raise OSError("rigctld closed the connection")
+            text += chunk.decode("latin-1")
+            if kind == "line" and text.endswith("\n"):
+                break
+            if kind == "tb" and (tb_complete(text) or (
+                    text.startswith("RPRT") and text.endswith("\n"))):
+                break
+            sock.settimeout(idle)
+        return text
+
+    def _rtty_loop(self):
+        sock, quiet, can_send = None, 0, False
+        while True:
+            varg = self._vfo_arg(self.vfo)
+            try:
+                if not self.rtty:                # the RTTY lines are not shown
+                    with self._rtty_lock:
+                        self._rtty_queue = ""
+                    if sock is not None:
+                        if self._rtty_tx:
+                            self._rtty_ask(sock, f"T{varg} 0")
+                        sock.close()
+                    sock, self._rtty_tx = None, False
+                    time.sleep(0.3)
+                    continue
+                if sock is None:
+                    sock = socket.create_connection(self.addr, timeout=2)
+                    can_send = raw_takes_spaces(
+                        self._rtty_ask(sock, "w TQ; f;", "all", 0.6))
+                    self.rtty_note = "" if can_send else (
+                        "this rigctld does not pass text with spaces to the radio")
+                if self._rtty_stop:
+                    self._rtty_stop = False
+                    self._rtty_ask(sock, f"T{varg} 0")      # PTT off: RX;
+                    self._rtty_tx, quiet = False, 0
+                chunk = ""
+                with self._rtty_lock:
+                    # top up ten characters while the radio holds four or less
+                    if self._rtty_queue and can_send and self._rtty_pending <= 4:
+                        chunk = self._rtty_queue[:10]
+                        self._rtty_queue = self._rtty_queue[10:]
+                # the TB; behind the KY gives rigctld a reply to wait for
+                reply = self._rtty_ask(
+                    sock, f"w KY {chunk};TB;" if chunk else "w TB;", "tb")
+                if chunk:
+                    self._rtty_tx, quiet = True, 0
+                parsed = parse_tb(reply)
+                if parsed:
+                    self._rtty_pending = parsed[0]
+                    if parsed[1]:
+                        with self._rtty_lock:
+                            self._rtty_rx = (self._rtty_rx + parsed[1])[-4000:]
+                if self._rtty_tx and not chunk and not self._rtty_queue:
+                    # all text is with the radio; the end-of-over mark takes
+                    # it back to receive. Should it still transmit some
+                    # seconds after its buffer is empty, PTT is switched off.
+                    quiet = quiet + 1 if parsed and parsed[0] == 0 else 0
+                    if quiet >= 3:
+                        ptt = self._rtty_ask(sock, f"t{varg}").strip()
+                        if ptt == "0":
+                            self._rtty_tx, quiet = False, 0
+                        elif ptt == "1" and quiet >= 10:
+                            self._rtty_ask(sock, f"T{varg} 0")
+                            self._rtty_tx, quiet = False, 0
+                            self.tune_info = ("RTTY: the radio stayed on transmit "
+                                              "after the text - switched to receive.")
+            except OSError:
+                if sock is not None:
+                    sock.close()
+                sock = None
+                time.sleep(0.5)
+            time.sleep(0.2)
 
     def _cw(self, command, done, failed="CW not sent"):
         try:
@@ -2046,6 +2218,9 @@ class App:
         self.menus = []       # open menus, the last one is shown (see main_menu)
         self.cw_until = 0     # until when a CW message is probably still sent
         self.cq_auto = False  # F11: the CQ message is repeated
+        self.rtty_rx = ""     # decoded RTTY text (KX2), shown above the entry rows
+        self.rtty_line = ""   # text typed into the RTTY send line
+        self.rtty_focus = False   # the cursor is in the RTTY send line
         self.cq_sent = (0, "")   # when the last repeated CQ started, and its text
         con = cfg["contest"]
         self.esm_mode = con.get("esm_start", "run").strip().lower()   # run / sp
@@ -2380,6 +2555,64 @@ class App:
             elif (number == 4 and self.esm_mode == "sp" and is_call(call)):
                 entry["esm_sent"] = call         # called him by hand
 
+    # ---- RTTY lines (KX2 in RTTY): decoded text and a line to send text
+    def rtty_shown(self):
+        return (self.rig.online and self.rig.model.upper() == "KX2"
+                and (self.rig.mode.get(self.row) or "") in ("RTTY", "RTTYR"))
+
+    def rtty_tick(self):
+        """Called regularly: switches the text transfer on and off with the
+        lines, and collects what the radio decoded."""
+        shown = self.rtty_shown()
+        self.rig.rtty_enable(shown)
+        if not shown:
+            self.rtty_focus = False
+            return
+        new = self.rig.rtty_take()
+        if new:
+            # one running line: line ends of the other station become spaces
+            new = re.sub(r"[\r\n]+", " ", new)
+            new = "".join(ch if ch.isprintable() else " " for ch in new)
+            self.rtty_rx = (self.rtty_rx + new)[-1000:]
+
+    def rtty_toggle(self):
+        if not self.rtty_shown():
+            self.msg = "The RTTY text line needs a KX2 in RTTY (FSK D)."
+            return
+        self.rtty_focus = not self.rtty_focus
+        self.msg = ("RTTY text: Enter sends the line, Esc stops sending or "
+                    "leaves, Alt-T back to the QSO row."
+                    if self.rtty_focus else f"Row {self.row}")
+
+    def rtty_key(self, ch):
+        if ch in ("\r", curses.KEY_ENTER):
+            if not self.rtty_line.strip():
+                return
+            sent = self.rig.rtty_send(self.rtty_line)
+            if sent:
+                self.msg = f"RTTY: {sent} ...  (Esc stops)"
+                self.rtty_line = ""
+            else:
+                self.msg = "RTTY text not sent: " + (
+                    self.rig.rtty_note or "nothing in it can be sent")
+        elif ch == "\x1b":
+            if self.rig.rtty_busy():
+                self.rig.rtty_abort()
+                self.msg = "RTTY sending stopped."
+            elif self.rtty_line:
+                self.rtty_line = ""
+            else:
+                self.rtty_focus = False
+                self.msg = f"Row {self.row}"
+        elif ch == "\t":
+            self.rtty_focus = False
+            self.msg = f"Row {self.row}"
+        elif ch in (curses.KEY_BACKSPACE, "\x7f", "\b"):
+            self.rtty_line = self.rtty_line[:-1]
+        elif isinstance(ch, str) and len(ch) == 1 and ch.isprintable():
+            if rtty_text(ch) and len(self.rtty_line) < 200:
+                self.rtty_line += ch.upper()
+
     # ---- repeated CQ (F11)
     def cq_pause(self):
         """Seconds between the end of a CQ and the start of the next one."""
@@ -2589,14 +2822,19 @@ class App:
                     x for x in (names, "log" if logs else "", note) if x) or "-")
             elif not self.rig.online:
                 note = "Rig offline: no messages, Enter logs"
+            elif self.rtty_shown():
+                note = "Alt-T: RTTY text line, Enter logs"
             else:
                 raw = self.rig.mode.get(self.row) or "this mode"
                 note = f"No messages in {raw}, Enter logs"
         mode = "RUN" if self.esm_mode == "run" else "S&P"
         segments = [(f" {mode} ", False)]
         voice, cw = self.voice_ready(), self.cw_ready()
+        if self.rtty_focus:
+            note = "RTTY text: Enter sends, Esc stops or leaves, Alt-T back"
         if not (voice or cw) and not note:       # ESM off: still say why
             note = ("Rig offline: no messages" if not self.rig.online else
+                    "Alt-T: RTTY text line" if self.rtty_shown() else
                     f"No messages in {self.rig.mode.get(self.row) or 'this mode'}")
         if voice:
             keys = [self.voice_next()]
@@ -3194,7 +3432,9 @@ class App:
             self.clear()
             self.spot = ""
             self.msg = "Cleared."
-            if self.rig.voice_busy:              # a voice memory is playing
+            if self.rig.rtty_busy():             # RTTY text is going out
+                self.rig.rtty_abort()
+            elif self.rig.voice_busy:            # a voice memory is playing
                 self.rig.stop_voice()
             elif time.time() < self.cw_until:    # a CW message may still be running
                 self.rig.stop_cw()
@@ -3249,6 +3489,8 @@ class App:
             self.msg = "Cleared."
         elif ch == "ALT-S":
             self.spot_send()
+        elif ch == "ALT-T":
+            self.rtty_toggle()
         elif ch == "ALT-B":
             self.toggle_view()
         elif ch == "ALT-L":
@@ -3280,6 +3522,8 @@ class App:
                     self.msg = "Kept."
         elif self.edit:
             self.edit_key(ch)
+        elif self.rtty_focus:
+            self.rtty_key(ch)
         else:
             self.entry_key(ch)
         return True
@@ -3525,6 +3769,10 @@ class App:
         scr.erase()
         h, w = scr.getmaxyx()
         cursor = (h - 5, ENTRY_X)
+        # with a KX2 in RTTY, two lines directly above the entry rows show
+        # the decoded text and the line to send text; all above moves up
+        rtty = self.rtty_shown() and h >= 20
+        hh = h - 2 if rtty else h
 
         def put(y, x, text, attr=0):
             if 0 <= y < h and 0 <= x < w:
@@ -3554,13 +3802,13 @@ class App:
         # QSO list, with the edited QSO shown as editable cells
         extra = 1 if self.history.path else 0     # line for "worked before"
         mult_rows = self.mult_panel(left_w - 1)
-        if h - 13 - extra - len(mult_rows) < 3:   # terminal too small for it
+        if hh - 13 - extra - len(mult_rows) < 3:   # terminal too small for it
             mult_rows = []
-        space = max(h - 12 - extra - (len(mult_rows) + 1 if mult_rows else 0), 1)
+        space = max(hh - 12 - extra - (len(mult_rows) + 1 if mult_rows else 0), 1)
         for n, row in enumerate(mult_rows):
             x = 1
             for text, worked in row:
-                put(h - 9 - extra - len(mult_rows) + n, x, text,
+                put(hh - 9 - extra - len(mult_rows) + n, x, text,
                     self.good_attr if worked else 0)
                 x += len(text) + 1
         head = (f"{'#':>4} " + " ".join(f"{title:<{width}}"
@@ -3591,7 +3839,7 @@ class App:
                     if self.filtered else "nothing on this band yet")
             # the telnet window: bottom right, from the height of the
             # multiplier line down to the message line; the list ends above it
-            tel_top = h - 9 - extra - len(mult_rows)
+            tel_top = hh - 9 - extra - len(mult_rows)
             telnet = (self.telnet_window() and self.cluster.active()
                       and tel_top - line >= 6)
             room = max((tel_top if telnet else h - 3) - line, 1)
@@ -3654,9 +3902,9 @@ class App:
         if extra:
             known = self.history.lookup(call) if is_call(call) else None
             if known:
-                put(h - 9, 1, self.history.text(known)[:left_w - 1], curses.A_BOLD)
+                put(hh - 9, 1, self.history.text(known)[:left_w - 1], curses.A_BOLD)
             elif is_call(call):
-                put(h - 9, 1, "Worked before: no")
+                put(hh - 9, 1, "Worked before: no")
         info = self.qrz.info(call) if is_call(call) else None
         if self.unassisted:
             line = "QRZ: off (NON-ASSISTED contest entry)"
@@ -3690,13 +3938,13 @@ class App:
         if land:
             line += (f"   [{land['prefix']} {land['name']}, {land['cont']}, "
                      f"CQ zone {land['cq']}]")
-        put(h - 8, 1, line[:left_w - 1], curses.A_BOLD)
+        put(hh - 8, 1, line[:left_w - 1], curses.A_BOLD)
         dupe = self.dupe()
         if dupe:
-            put(h - 7, 1, " " + self.dupe_text(dupe) + " ",
+            put(hh - 7, 1, " " + self.dupe_text(dupe) + " ",
                 self.warn_attr | curses.A_BOLD)
         elif self.new_mult():
-            put(h - 7, 1, f" NEW MULTIPLIER: {self.new_mult()} ",
+            put(hh - 7, 1, f" NEW MULTIPLIER: {self.new_mult()} ",
                 self.good_attr | curses.A_BOLD)
 
         # two entry rows, one per VFO
@@ -3749,6 +3997,24 @@ class App:
                     if call == typed else 0)
                 col += len(call) + 1
 
+        if rtty:
+            room = left_w - 6
+            put(h - 8, 1, "RX", curses.A_BOLD)
+            put(h - 8, 5, self.rtty_rx[-room:])
+            left = self.rig.rtty_left()
+            sending = self.rig.rtty_busy()
+            put(h - 7, 1, "TX", (self.warn_attr if sending else 0) | curses.A_BOLD)
+            if self.rtty_focus:
+                shown = self.rtty_line[-(room - 1):]
+                put(h - 7, 5, shown.ljust(room), curses.A_REVERSE)
+                if not self.edit:
+                    cursor = (h - 7, 5 + len(shown))
+            else:
+                put(h - 7, 5, (f"sending, {len(left)} characters to go: {left}"
+                               if left else "sending ..." if sending else
+                               self.rtty_line or "(Alt-T: type text to send)"
+                               )[:room], curses.A_UNDERLINE if self.rtty_line
+                    and not sending else 0)
         if self.prompt:
             line = self.prompt["text"] + self.prompt["value"]
             put(h - 3, 1, line, curses.A_BOLD)
@@ -3820,6 +4086,7 @@ class App:
             self.sync_prefill()
             self.auto_backup()
             self.auto_cq_tick()
+            self.rtty_tick()
             if self.cluster.reply:
                 self.msg, self.cluster.reply = self.cluster.reply, ""
             self.draw(scr)

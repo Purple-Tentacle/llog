@@ -51,17 +51,24 @@ it up in a new session. The user documentation is `README.md`.
 
 Row switching by retune, radio detection, CW sending with the message keys,
 voice memories 1 and 2 (`SWT11;SWT19;` and `SWT11;SWT27;`), stopping with
-Hamlib's "PTT off", repeated CQ on F11, ESM in Run and S&P. The IC-705 has
-not run with llog at all.
+Hamlib's "PTT off", repeated CQ on F11, ESM in Run and S&P. In RTTY (FSK D)
+rigctld reports the mode as `RTTY`, and `w TB;` returns the decoded text;
+sending RTTY text through rigctld (`w KY ...;TB;`) is not verified yet. The
+IC-705 has not run with llog at all.
 
 ## Things learned the hard way
 
 - On Elecraft radios VFO A is always the operating VFO, hence the retune
   design for the two entry rows.
-- A raw command through rigctld (`w ...`) blocks rigctld for seconds,
-  because it waits for a reply ending in a carriage return that Elecraft
-  radios never send. Use Hamlib's own commands wherever one exists, and
-  expect the delay where none does.
+- A raw command through rigctld (`w ...`) that the radio does not answer
+  (`SWT..;`, `RX;`, `KY ..;`) blocks rigctld for seconds while it waits for
+  a reply. One that is answered returns at once: `w TB;` was measured on
+  the KX2 with Hamlib 4.6.5 as fast as a native command. So use Hamlib's
+  own commands where one exists, and otherwise put a query behind the
+  command (`w KY TEXT;TB;`). rigctld stops reading a reply at the first
+  `;`.
+- `rigctld -t` is the TCP port. The option to change the terminator of raw
+  commands belongs to the `rigctl` client, not to rigctld.
 - rigctld drops a client connection after a radio timeout. Anything that
   polls must reconnect.
 - The terminal cannot tell Ctrl-Enter from Enter, and often takes F10 and

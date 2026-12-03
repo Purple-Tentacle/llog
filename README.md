@@ -256,6 +256,41 @@ Recording is done on the radio:
   default).
 - **Other radios:** work if Hamlib supports `send_voice_mem` for them.
 
+### RTTY text with the KX2
+
+The KX2 can decode RTTY and send text in RTTY by itself. When a KX2 is
+connected and in RTTY (DATA mode, FSK D), llog shows two lines directly
+above the entry rows:
+
+```
+ RX  RYRYRY CQ CQ TEST DE K1ABC K1ABC K1ABC PSE K
+ TX  K1ABC DE DA2IT 599 14
+```
+
+- **RX** is the text the radio decodes, as one running line; the newest
+  text is at the right end. Without a signal the decoder produces random
+  characters from the noise, as on the radio's own display.
+- **TX** is a line to send text. Alt-T moves the cursor there. Type the
+  text and press Enter: the line is sent and the radio returns to receive
+  when it is out. Letters, digits, space and `. , ? / -` can be sent;
+  other characters are not accepted. While text goes out, the TX label is
+  highlighted and the line shows what is still to come.
+- **Esc** stops a transmission at once. With nothing being sent, it clears
+  the line, and on an empty line it takes the cursor back to the QSO row;
+  Alt-T or Tab does that too.
+
+The lines appear and disappear with the mode; nothing has to be switched on.
+They are shown for the KX2 only. The message keys F1 to F10 and ESM do not
+send in RTTY; Enter in the QSO row just logs.
+
+How it works: llog asks the radio for decoded text about three times a
+second and hands over text to send ten characters at a time, the way the
+ZeroRTTY app does, but through rigctld. Before the first text is sent, llog
+checks once that the installed rigctld passes a text with spaces to the
+radio unchanged; if not, it sends nothing and says so. Decoded text that
+contains a `;` can lose the few characters behind it, because rigctld stops
+reading there.
+
 ### ESM ("Enter sends message")
 
 With ESM on, the Enter key sends whatever comes next in the QSO, depending
@@ -902,6 +937,7 @@ line above it the CW message keys.
 | Key | Action |
 | --- | --- |
 | Enter | Log the QSO. In CW with ESM on: send the messages of the QSO first (see "CW messages and ESM") |
+| Alt-T | RTTY text line (KX2 in RTTY): type text and send it with Enter |
 | F1 to F10 | Send a CW message; F11 repeats the CQ with a pause; F12 clears the entry row |
 | Tab / Shift-Tab | Next / previous field |
 | Space | Jump from callsign to exchange |
