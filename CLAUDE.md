@@ -53,23 +53,23 @@ Row switching by retune, radio detection, CW sending with the message keys,
 voice memories 1 and 2 (`SWT11;SWT19;` and `SWT11;SWT27;`), stopping with
 Hamlib's "PTT off", repeated CQ on F11, ESM in Run and S&P. In RTTY (FSK D)
 rigctld reports the mode as `RTTY`, and `w TB;` returns the decoded text.
-`w KY TEST;TB;` sent over a raw socket reaches the radio as a whole and is
-transmitted, and the radio went back to receive by itself; rigctld handed
-the reply (`TB300;` followed by a NUL byte, not a line feed) on only after
-2 seconds. Sending from llog's RTTY line is not confirmed yet. The IC-705
-has not run with llog at all.
+Sending from llog's RTTY line works: `w KY TEXT;TB;` reaches the radio as a
+whole, is transmitted, and the radio goes back to receive by itself. The
+IC-705 has not run with llog at all.
 
 ## Things learned the hard way
 
 - On Elecraft radios VFO A is always the operating VFO, hence the retune
   design for the two entry rows.
-- A raw command through rigctld (`w ...`) that the radio does not answer
-  (`SWT..;`, `RX;`, `KY ..;`) blocks rigctld for seconds while it waits for
-  a reply. One that is answered returns at once: `w TB;` was measured on
-  the KX2 with Hamlib 4.6.5 as fast as a native command. So use Hamlib's
-  own commands where one exists, and otherwise put a query behind the
-  command (`w KY TEXT;TB;`). rigctld stops reading a reply at the first
-  `;`.
+- A raw command through rigctld (`w ...`): rigctld (Hamlib 4.6.5, measured
+  on the KX2 with `tools/rigraw.py`) waits for one reply per `;` in the
+  line, each read up to the next `;`, and ends each with a NUL byte, not a
+  line feed. `w TB;` and `w TQ;TB;` return in 0.03 s. Every command in the
+  line that the radio does not answer (`SWT..;`, `RX;`, `KY ..;`) costs a
+  2 second timeout, during which rigctld serves nobody; a query behind it
+  (`w KY TEXT;TB;`) gets its reply delivered, but only after those 2
+  seconds. Use Hamlib's own commands where one exists.
+- Hamlib's `b` (send_morse) answers `RPRT -1` in RTTY: it is for CW only.
 - `rigctld -t` is the TCP port. The option to change the terminator of raw
   commands belongs to the `rigctl` client, not to rigctld.
 - rigctld drops a client connection after a radio timeout. Anything that
