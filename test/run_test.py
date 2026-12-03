@@ -215,13 +215,16 @@ state["no_eot"] = False; state["tx"] = 0
 send("\x1b", 0.3); send("\x1b", 0.5)        # leaves the line: the QSO typed next must land in the call field
 # the message keys and ESM send in RTTY too, with 599 instead of 5NN; nothing goes through the CW command
 state["rtty_sent"] = ""; send("\x1bOP", 0.3); pump(5.0)                    # F1
-assert state["rtty_sent"] == "CQ TEST DA2IT DA2IT K\x04", repr(state["rtty_sent"])
+assert state["rtty_sent"] == "CQ TEST DA2IT DA2IT CQ\x04", repr(state["rtty_sent"])   # the RTTY set of messages
 state["rtty_sent"] = ""; send("ok9rt\r", 0.3); pump(4.0)                   # ESM, Run: his call + exchange
-assert state["rtty_sent"] == "OK9RT 599 N99\x04", repr(state["rtty_sent"])
+assert state["rtty_sent"] == "OK9RT 599 N99 N99\x04", repr(state["rtty_sent"])    # the exchange goes out twice
 send("\x1b", 0.5)                                                           # the row is cleared, nothing logged
 state["rtty_sent"] = ""; send("\x1bOA", 0.3); send("hi\r", 0.3); pump(2.5)     # Up: text line; Enter sends and goes back
 assert state["rtty_sent"] == "HI\x04"; send("zz", 0.3); send("\x7f\x7f", 0.3) # typing lands in the call field again
-send("\x1b[23~", 0.5); assert b"CW and SSB only" in screen                   # F11 does not repeat in RTTY
+state["rtty_sent"] = ""; send("\x1b[23~", 0.5); pump(13.0)                  # F11: the CQ is repeated, pause 1 s
+n_rcq = state["rtty_sent"].count("CQ TEST DA2IT DA2IT CQ\x04"); assert n_rcq >= 2, state["rtty_sent"]
+send("z", 0.3); send("\x7f", 0.3); pump(5.0)                                 # a key ends it; the running CQ finishes
+n_rcq = state["rtty_sent"].count("CQ TEST"); pump(6.0); assert state["rtty_sent"].count("CQ TEST") == n_rcq
 state["mode"]["A"] = was_mode; pump(2.5); n_tb = state["cmds"].count("w TB;")
 pump(1.5); assert state["cmds"].count("w TB;") == n_tb       # not in RTTY: the radio is not asked for text
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
@@ -1038,7 +1041,7 @@ was_model = appr.rig.model
 appr.rig.model, appr.rig.mode["A"] = "KX2", "RTTY"; appr.rig.rtty_enable = lambda on: None
 assert appr.rtty_shown() and lit() == (["F1"], "Enter: F1")       # message keys and ESM as in CW
 shown_keys = [t for t, _ in appr.key_line()[0]]
-assert " F1 CQ " in shown_keys and " F10 Call? " in shown_keys and not any("F11" in t for t in shown_keys)
+assert " F1 CQ " in shown_keys and " F10 Call? " in shown_keys and any("F11" in t for t in shown_keys)
 appr.rig._rtty_rx = "ABC\r\nDEF\x07"; appr.rtty_tick(); assert appr.rtty_rx == "ABC DEF "
 appr.key(None, "ALT-T"); assert appr.rtty_focus
 for ch in "ab;c\x7f": appr.key(None, ch)
@@ -1057,16 +1060,29 @@ appr.key(None, "\x1b"); assert not appr.edit
 appr.key(None, UPK); appr.key(None, "x"); appr.key(None, "\x1b"); appr.key(None, "\x1b"); assert not appr.rtty_focus
 # message keys and ESM in RTTY: the CW texts, sent as RTTY, with 599 for 5NN
 del sent_cw[:]; n_r = appr.log.count(); EXR = m.FIELDS.index("exch")
-appr.fkey(1); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT K\x04" and "RTTY: CQ TEST" in appr.msg
-appr.fkey(4); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT K DA2IT\x04"    # added while waiting: one over
+appr.fkey(1); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT CQ\x04" and "RTTY: CQ TEST" in appr.msg
+appr.fkey(4); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT CQ DA2IT DA2IT\x04"    # added while waiting: one over
 appr.rig._rtty_queue = ""
 for ch in "DL7RY": appr.key(None, ch)
 assert lit() == (["F2", "F5"], "Enter: F5+F2"); appr.enter()
-assert appr.rig._rtty_queue == f"DL7RY 599 {appr.exch_sent()}\x04" and appr.focus == EXR and appr.log.count() == n_r
+assert appr.rig._rtty_queue == f"DL7RY 599 {appr.exch_sent()} {appr.exch_sent()}\x04" and appr.focus == EXR and appr.log.count() == n_r
 appr.rig._rtty_queue = ""; appr.val["exch"] = "N01"; assert lit()[1] == "Enter: F3 + log"; appr.enter()
-assert appr.rig._rtty_queue == "TU DA2IT\x04" and appr.log.count() == n_r + 1 and not sent_cw
+assert appr.rig._rtty_queue == "TU DA2IT CQ\x04" and appr.log.count() == n_r + 1 and not sent_cw
 assert appr.log.rows()[-1]["mode"] == "RTTY" and appr.log.rows()[-1]["rst_s"] == "599"
-appr.rig._rtty_queue = ""; appr.key(None, F11); assert not appr.cq_auto and "CW and SSB only" in appr.msg
+# a contest file can set its own RTTY texts, apart from the CW ones
+assert m.message_keys(appr.cfg)["rtty_sp"][2] == ("Exch", "TU {RST} {EXCH} {EXCH}") and m.message_keys(appr.cfg)["sp"][2][1] == "TU {RST} {EXCH}"
+appr.cfg["contest"]["rtty_run_f3"] = "Bye, TU 73 {MYCALL}"; appr.fkeys = m.message_keys(appr.cfg)
+appr.rig._rtty_queue = ""; appr.fkey(3); assert appr.rig._rtty_queue == "TU 73 DA2IT\x04"
+appr.rig.mode["A"] = "CW"; del sent_cw[:]; appr.fkey(3); assert sent_cw == ["TU DA2IT"]; appr.rig.mode["A"] = "RTTY"
+# F11 in RTTY: the pause starts when the radio has finished the text
+appr.rig._rtty_queue = ""; assert (" F11 Auto CQ 3s ", False) in appr.key_line()[0]
+appr.key(None, F11); assert appr.cq_auto and appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT CQ\x04"
+appr.auto_cq_tick(); assert appr.cq_idle == 0                        # still going out
+appr.rig._rtty_queue = ""; appr.rig._rtty_tx = True; appr.auto_cq_tick(); assert appr.cq_idle == 0   # the radio still sends
+appr.rig._rtty_tx = False; appr.auto_cq_tick(); assert appr.cq_idle and appr.rig._rtty_queue == ""
+assert appr.msg.startswith("Auto CQ: next CQ in 3 s")
+appr.cq_idle = time.time() - 3.1; appr.auto_cq_tick(); assert appr.rig._rtty_queue == "CQ TEST DA2IT DA2IT CQ\x04"
+appr.key(None, F11); assert not appr.cq_auto; appr.rig._rtty_queue = ""
 appr.key(None, "d"); assert appr.val["call"] == "D"; appr.key(None, "\x7f")
 appr.rig.model = "IC-705"; assert not appr.rtty_shown(); appr.key(None, "ALT-T")
 assert not appr.rtty_focus and "needs a KX2" in appr.msg and lit() == ([], "No messages in RTTY, Enter logs")

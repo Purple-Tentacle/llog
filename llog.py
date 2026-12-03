@@ -1975,15 +1975,27 @@ FKEY_DEFAULTS = {
     "sp": {1: "QRL?, QRL? DE {MYCALL}", 2: "Exch, TU {RST} {EXCH}",
            3: "TU, TU", 4: "MyCall, {MYCALL}", 5: "HisCall, {CALL}",
            6: "B4, QSO B4", 7: "", 8: "Agn, AGN", 9: "Nr?, NR?",
-           10: "Call?, CL?"}}
+           10: "Call?, CL?"},
+    # RTTY (KX2): a set of its own. As usual in RTTY, the parts that must
+    # not get lost in noise go out twice: the exchange and the own callsign.
+    "rtty_run": {1: "CQ, CQ TEST {MYCALL} {MYCALL} CQ",
+                 2: "Exch, {RST} {EXCH} {EXCH}", 3: "TU, TU {MYCALL} CQ",
+                 4: "MyCall, {MYCALL} {MYCALL}", 5: "HisCall, {CALL}",
+                 6: "B4, {CALL} QSO B4", 7: "QRZ, QRZ {MYCALL} {MYCALL}",
+                 8: "Agn, AGN AGN", 9: "Nr?, NR? NR?", 10: "Call?, CL? CL?"},
+    "rtty_sp": {1: "QRL?, QRL? DE {MYCALL}", 2: "Exch, TU {RST} {EXCH} {EXCH}",
+                3: "TU, TU", 4: "MyCall, {MYCALL} {MYCALL}",
+                5: "HisCall, {CALL}", 6: "B4, QSO B4", 7: "",
+                8: "Agn, AGN AGN", 9: "Nr?, NR? NR?", 10: "Call?, CL? CL?"}}
 FKEY_CONFIG = {f"{mode}_f{n}": text for mode, keys in FKEY_DEFAULTS.items()
                for n, text in keys.items()}
 
 
 def message_keys(cfg):
-    """{mode: {number: (label, text)}} from the run_f1 ... sp_f10 lines."""
+    """{mode: {number: (label, text)}} from the run_f1 ... sp_f10 lines and,
+    for RTTY, the rtty_run_f1 ... rtty_sp_f10 lines."""
     keys = {}
-    for mode in ("run", "sp"):
+    for mode in FKEY_DEFAULTS:
         keys[mode] = {}
         for n in range(1, 11):
             value = cfg["contest"].get(f"{mode}_f{n}", "").strip()
@@ -2226,6 +2238,7 @@ class App:
         self.rtty_line = ""   # text typed into the RTTY send line
         self.rtty_focus = False   # the cursor is in the RTTY send line
         self.cq_sent = (0, "")   # when the last repeated CQ started, and its text
+        self.cq_rtty, self.cq_idle = False, 0   # RTTY: when the radio was done
         con = cfg["contest"]
         self.esm_mode = con.get("esm_start", "run").strip().lower()   # run / sp
         self.esm_required = con.get("esm_required", "exch").lower().replace(
@@ -2469,6 +2482,11 @@ class App:
     def cw_ready(self):
         return self.rig.online and (self.rig.mode.get(self.row) or "") in ("CW", "CWR")
 
+    def keyset(self):
+        """The message keys in use: by operating mode, and a set of its own
+        for RTTY."""
+        return self.fkeys[("rtty_" if self.rtty_shown() else "") + self.esm_mode]
+
     def text_ready(self):
         """Whether the message keys and ESM can send text now: in CW, and in
         RTTY with a KX2, which sends the same texts as RTTY."""
@@ -2506,7 +2524,7 @@ class App:
 
     def send_voice(self, key):
         memory = self.voice_memory(key)
-        label = self.fkeys[self.esm_mode][key][0] or ("CQ" if key == 1 else "MyCall")
+        label = self.keyset()[key][0] or ("CQ" if key == 1 else "MyCall")
         if not memory:
             self.msg = (f"F{key} has no voice message. In SSB: "
                         + ("F1 CQ and " if self.esm_mode == "run" else "")
@@ -2523,7 +2541,7 @@ class App:
     def keys_text(self, numbers, prefix=""):
         """Text of the given function keys in the current operating mode,
         joined to one transmission; keys without a message are left out."""
-        parts = [prefix] + [self.message_text(self.fkeys[self.esm_mode][n][1])
+        parts = [prefix] + [self.message_text(self.keyset()[n][1])
                             for n in numbers]
         return " ".join(part for part in parts if part)
 
@@ -2554,7 +2572,7 @@ class App:
 
     def fkey(self, number):
         """F1 to F10: send the message of that key for the current mode."""
-        label, template = self.fkeys[self.esm_mode][number]
+        label, template = self.keyset()[number]
         call = self.val["call"]
         mode = "Run" if self.esm_mode == "run" else "S&P"
         if self.voice_ready():
@@ -2644,11 +2662,9 @@ class App:
         if self.cq_auto:
             self.cq_auto = False
             self.msg = "Auto CQ off."
-        elif self.rtty_shown():
-            self.msg = "Auto CQ works in CW and SSB only."
         elif self.esm_mode != "run":
             self.msg = "Auto CQ works in Run only (Alt-M, then S)."
-        elif not self.voice_ready() and not self.fkeys["run"][1][1]:
+        elif not self.voice_ready() and not self.keyset()[1][1]:
             self.msg = "Auto CQ sends the F1 message, and F1 has none."
         elif self.auto_cq_send():
             self.cq_auto = True
@@ -2664,6 +2680,7 @@ class App:
         text = self.keys_text([1])
         if self.send_text(text):
             self.cq_sent = (time.time(), text)
+            self.cq_rtty, self.cq_idle = self.rtty_shown(), 0
             return True
         return False
 
@@ -2681,6 +2698,12 @@ class App:
                 self.msg += " Auto CQ off."
                 return
             due = self.rig.voice_end + self.cq_pause()
+        elif self.cq_rtty:           # RTTY: the pause starts when the text is out
+            if self.rig.rtty_busy():
+                self.cq_idle = 0
+                return
+            self.cq_idle = self.cq_idle or time.time()
+            due = self.cq_idle + self.cq_pause()
         left = due - time.time()
         if self.esm_mode != "run":
             self.cq_auto = False
@@ -2838,7 +2861,7 @@ class App:
             if self.text_ready():
                 keys, prefix, logs, note = self.esm_next()
                 names = "+".join(f"F{n}" for n in keys
-                                 if self.fkeys[self.esm_mode][n][1])
+                                 if self.keyset()[n][1])
                 note = "Enter: " + (" + ".join(
                     x for x in (names, "log" if logs else "", note) if x) or "-")
             elif not self.rig.online:
@@ -2860,13 +2883,13 @@ class App:
                 f", Enter: F{keys[0]}" if keys[0] else
                 ", Enter logs" if self.enter_sends() else "")
         for number in range(1, 11):
-            label, template = self.fkeys[self.esm_mode][number]
+            label, template = self.keyset()[number]
             if voice and self.voice_memory(number):
                 segments.append((f" F{number} {label or ('CQ' if number == 1 else 'MyCall')} ",
                                  number in keys))
             elif template and cw:
                 segments.append((f" F{number} {label} ", number in keys))
-        if self.esm_mode == "run" and (self.cw_ready() or voice):
+        if self.esm_mode == "run" and (cw or voice):
             segments.append((f" F11 Auto CQ {self.cq_pause():g}s ", self.cq_auto))
         segments.append((" F12 Wipe ", False))
         return segments, note

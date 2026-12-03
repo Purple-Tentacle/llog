@@ -53,9 +53,9 @@ Row switching by retune, radio detection, CW sending with the message keys,
 voice memories 1 and 2 (`SWT11;SWT19;` and `SWT11;SWT27;`), stopping with
 Hamlib's "PTT off", repeated CQ on F11, ESM in Run and S&P. In RTTY (FSK D)
 rigctld reports the mode as `RTTY`, and `w TB;` returns the decoded text.
-Sending from llog's RTTY text line works (the message keys and ESM in RTTY
-use the same path but have only run in the test): `w KY TEXT;TB;` reaches the radio as a
-whole, is transmitted, and the radio goes back to receive by itself. The
+Sending from llog's RTTY text line works (the message keys, F11 and ESM in
+RTTY use the same path but have only run in the test): `w KY TEXT;TB;`
+reaches the radio as a whole, is transmitted, and the radio goes back to receive by itself. The
 IC-705 has not run with llog at all.
 
 ## Things learned the hard way

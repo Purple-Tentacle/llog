@@ -261,10 +261,32 @@ Recording is done on the radio:
 The KX2 can decode RTTY and send text in RTTY by itself. When a KX2 is
 connected and in RTTY (DATA mode, FSK D), llog uses that in two ways.
 
-**Message keys and ESM.** F1 to F10 and ESM work as in CW and send the same
-texts, as RTTY: the message keys of the contest file (`run_f1` ...), with
-the same placeholders. The only difference is the report: `{RST}` is sent as
-`599`, not as `5NN`. F11 (repeated CQ) is for CW and SSB only.
+**Message keys and ESM.** F1 to F10, F11 (repeated CQ) and ESM work as in
+CW, with the same sequence and the same placeholders, and send their texts
+as RTTY. `{RST}` is sent as `599`, not as `5NN`.
+
+RTTY has its own set of texts. As is usual in RTTY, the parts that must not
+get lost in noise go out twice, the exchange and your callsign:
+
+| Key | Running | Search and pounce |
+| --- | --- | --- |
+| F1 | `CQ TEST DA2IT DA2IT CQ` | `QRL? DE DA2IT` |
+| F2 | `599 14 14` | `TU 599 14 14` |
+| F3 | `TU DA2IT CQ` | `TU` |
+| F4 | `DA2IT DA2IT` | `DA2IT DA2IT` |
+| F5 | his callsign | his callsign |
+| F6 | `K1ABC QSO B4` | `QSO B4` |
+| F7 | `QRZ DA2IT DA2IT` | (none) |
+| F8 | `AGN AGN` | `AGN AGN` |
+| F9 | `NR? NR?` | `NR? NR?` |
+| F10 | `CL? CL?` | `CL? CL?` |
+
+These are the defaults. A contest file changes them with `rtty_run_f1` to
+`rtty_run_f10` and `rtty_sp_f1` to `rtty_sp_f10`, written like the CW lines
+(`label, text`). The CW lines `run_f1` ... do not affect RTTY, and the other
+way round, so one contest file can hold both.
+
+With F11, the pause starts when the radio has finished sending the CQ.
 
 **Two lines directly above the entry rows:**
 
