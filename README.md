@@ -469,6 +469,19 @@ took, untouched, a new highlight and Enter replace it with that station and
 nothing is sent. Once you edit the callsign or move to another field, Enter
 belongs to the QSO again. Esc removes the highlight.
 
+**Ctrl-PgDn and Ctrl-PgUp** take an entry in one step, without highlighting
+it first: the row is tuned and the callsign filled in at once.
+
+- **Newest first:** the first Ctrl-PgDn takes the first entry of the list,
+  each further one the next entry below. Ctrl-PgUp takes the last entry
+  first, then the one above.
+- **Band map:** Ctrl-PgDn takes the next entry above the current frequency,
+  Ctrl-PgUp the next one below.
+
+They replace a station taken from the panel before, but not a callsign you
+typed or edited yourself; press Esc first in that case. Some terminals use
+these keys to switch between their tabs; then the keys do not reach llog.
+
 Alt-S spots a station on the cluster: the callsign in the call field on the
 current row's frequency, or, if the call field is empty, the last logged QSO
 on the frequency it was logged with. llog asks for an optional comment; Enter
@@ -980,6 +993,7 @@ line above it the CW message keys.
 | `CW` / `SSB` / `FM` / `AM` / `RTTY` Enter | Set mode |
 | Up / Down | Edit a logged QSO in the list (see below) |
 | PgDn / PgUp | Highlight a station in the panel; Enter in an empty call field takes it |
+| Ctrl-PgDn / Ctrl-PgUp | Take the next / previous panel entry at once: first or last entry in the list, next one up or down in the band map |
 | Alt-B | Switch the panel between newest first and band map |
 | Alt-L or Ctrl-J | Store the station in the call field for later |
 | Del | Remove the highlighted stored station |
