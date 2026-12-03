@@ -227,6 +227,10 @@ send("z", 0.3); send("\x7f", 0.3); pump(5.0)                                 # a
 n_rcq = state["rtty_sent"].count("CQ TEST"); pump(6.0); assert state["rtty_sent"].count("CQ TEST") == n_rcq
 state["mode"]["A"] = was_mode; pump(2.5); n_tb = state["cmds"].count("w TB;")
 pump(1.5); assert state["cmds"].count("w TB;") == n_tb       # not in RTTY: the radio is not asked for text
+# Ctrl-PgDn / Ctrl-PgUp arrive as key sequences; they reach llog as keys and are not typed into the field
+send("zz1", 0.3); send("\x1b[6;5~", 0.5); assert b"Esc clears it" in screen
+send("\x1b[5;5~", 0.3); send("\x1b[1;5P", 0.3)                              # and an unknown sequence is dropped
+send("\x7f\x7f\x7f", 0.3)                                                   # exactly the three typed characters
 assert sum(c.startswith("b ") for c in state["cmds"]) == n_cw
 send("dk2xyz\t"); send("57\t"); send("55\t"); send("nm\t"); send("jo40\r")   # QSO 2 with RSTs and locator
 send("oops1x\r"); send("\x1bd"); send("y")                     # QSO 3, Alt-D delete
@@ -742,6 +746,27 @@ appz.clear(); appz.spot = ""; appz.view = "newest"; appz.esm_mode = "run"; appz.
 bad = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); bad["contest"]["exchange_prefill"] = "dok"
 try: m.App(bad, m.Log(os.path.join(work, "bad.db"))); assert False
 except SystemExit as exc: assert "exchange_prefill" in str(exc)
+# Ctrl-PgDn / Ctrl-PgUp take the next or previous panel entry at once
+appj = m.App(m.load_config(work, "wsa"), m.Log(os.path.join(work, "jump.db"))); appj.manual_freq["A"] = 14030000
+for n, (khz, call) in enumerate((("14010.0", "K1AA"), ("14050.0", "K2BB"), ("14020.0", "K3CC"))):
+    appj.cluster.feed(f"DX de DL1AAA:     {khz}  {call}         CQ                             2153Z")
+    appj.cluster._spots[(call, "20m")]["seen"] -= 100 - n       # K3CC is the newest, K1AA the oldest
+taken = lambda: (appj.val["call"], appj.freq())
+assert [x["call"] for x in appj.panel_rows()] == ["K3CC", "K2BB", "K1AA"]
+appj.key(None, "CTRL-PGDN"); assert taken() == ("K3CC", 14020000) and appj.spot == ""    # newest first: the first entry
+appj.key(None, "CTRL-PGDN"); assert taken() == ("K2BB", 14050000)                        # then the next
+appj.key(None, "CTRL-PGDN"); appj.key(None, "CTRL-PGDN"); assert taken() == ("K1AA", 14010000) and "last entry" in appj.msg
+appj.key(None, "CTRL-PGUP"); assert taken() == ("K2BB", 14050000)
+appj.clear(); appj.key(None, "CTRL-PGUP"); assert taken() == ("K1AA", 14010000)          # nothing taken: the last entry
+appj.key(None, "x"); appj.key(None, "CTRL-PGDN")                                          # a callsign edited by hand is kept
+assert appj.val["call"] == "K1AAX" and "Esc clears it" in appj.msg
+appj.clear(); appj.toggle_view(); appj.manual_freq["A"] = 14030000                        # band map: by frequency
+appj.key(None, "CTRL-PGDN"); assert taken() == ("K2BB", 14050000)
+appj.key(None, "CTRL-PGDN"); assert taken() == ("K2BB", 14050000) and "No entry above" in appj.msg
+appj.key(None, "CTRL-PGUP"); assert taken() == ("K3CC", 14020000)
+appj.key(None, "CTRL-PGUP"); assert taken() == ("K1AA", 14010000)
+appj.key(None, "CTRL-PGUP"); assert taken() == ("K1AA", 14010000) and "No entry below" in appj.msg
+appj.manual_freq["A"] = 7030000; appj.clear(); appj.key(None, "CTRL-PGDN"); assert "Nothing in the panel" in appj.msg
 # NON-ASSISTED in the contest file: no cluster, SOTA or POTA spots at all
 cwn = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); cwn["contest"]["category_assisted"] = "non-assisted"
 cwn["cluster"]["pota"] = cwn["cluster"]["sota"] = "yes"; cwn["qrz"]["username"] = "someone"; cwn["qrz"]["password"] = "x"

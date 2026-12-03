@@ -55,6 +55,8 @@ RIG_MODES = {"USB": "SSB", "LSB": "SSB", "CW": "CW", "CWR": "CW", "FM": "FM",
              "RTTYR": "RTTY"}
 CABRILLO_MODES = {"CW": "CW", "SSB": "PH", "AM": "PH", "FM": "FM", "RTTY": "RY"}
 TYPED_MODES = ("CW", "SSB", "FM", "AM", "RTTY")
+# key sequences (after ESC [) that curses may not translate by itself
+CSI_KEYS = {"6;5~": "CTRL-PGDN", "5;5~": "CTRL-PGUP"}
 
 
 def band_of(hz):
@@ -3529,6 +3531,12 @@ class App:
 
     def key(self, scr, ch):
         """Returns False to quit."""
+        if isinstance(ch, int):          # Ctrl-PgDn / Ctrl-PgUp, where the
+            try:                         # terminal description knows them
+                ch = {b"kNXT5": "CTRL-PGDN",
+                      b"kPRV5": "CTRL-PGUP"}.get(curses.keyname(ch), ch)
+            except (ValueError, curses.error):
+                pass
         if self.cq_auto and ch != curses.KEY_F11:
             self.cq_auto = False         # any key ends the repeated CQ
             self.msg = "Auto CQ off."
@@ -3562,6 +3570,8 @@ class App:
             self.store_for_later()
         elif ch == curses.KEY_DC:
             self.spot_delete()
+        elif ch in ("CTRL-PGDN", "CTRL-PGUP"):
+            self.spot_jump(+1 if ch == "CTRL-PGDN" else -1)
         elif ch == curses.KEY_NPAGE:
             self.spot_step(+1)
         elif ch == curses.KEY_PPAGE:
@@ -3716,6 +3726,46 @@ class App:
                                          "Enter in an empty call field takes it")
                     + (", Del removes it." if rows[index]["kind"] == "stored"
                        else "."))
+
+    def spot_jump(self, step):
+        """Ctrl-PgDn / Ctrl-PgUp: take the next or previous panel entry at
+        once, without highlighting it first. Newest first: the first press
+        takes the first entry (Ctrl-PgUp: the last), further ones move on
+        from the entry taken before. Band map: the next entry above or below
+        the current frequency."""
+        entry, call = self.entry[self.row], self.val["call"]
+        if self.edit:
+            return
+        if call and entry.get("taken") != call:
+            self.msg = ("The row holds a callsign you typed - Esc clears it, "
+                        "then Ctrl-PgDn/PgUp jumps.")
+            return
+        rows = [r for r in self.panel_rows() if r["kind"] != "here"]
+        if not rows:
+            self.msg = "Nothing in the panel on this band."
+            return
+        if self.view == "map":
+            here = self.freq() or 0
+            side = [r for r in rows if (r["freq_hz"] > here if step > 0
+                                        else r["freq_hz"] < here)]
+            if not side:
+                self.msg = ("No entry above this frequency." if step > 0
+                            else "No entry below this frequency.")
+                return
+            target = (min if step > 0 else max)(side, key=lambda r: r["freq_hz"])
+        else:
+            calls = [r["call"] for r in rows]
+            if entry.get("taken") in calls:
+                index = calls.index(entry["taken"]) + step
+                if not 0 <= index < len(rows):
+                    self.msg = ("That was the last entry." if step > 0
+                                else "That was the first entry.")
+                    return
+            else:
+                index = 0 if step > 0 else len(rows) - 1
+            target = rows[index]
+        self.spot = target["call"]
+        self.spot_take()
 
     def store_for_later(self):
         """Alt-L / Ctrl-J: note the station in the call field on the current
@@ -4115,7 +4165,7 @@ class App:
         if note and x + len(note) + 3 < w:
             put(h - 2, w - len(note) - 2, note, curses.A_REVERSE | curses.A_BOLD)
         put(h - 1, 0, " Enter log | Tab next | Esc clear | \\ row A/B | "
-                      "<kHz>/<mode> Enter QSY | Up edit | PgUp/PgDn panel | "
+                      "<kHz>/<mode> Enter QSY | Up edit | PgUp/PgDn panel, Ctrl: take | "
                       "Alt-S spot | Alt-B band map | Alt-L store | Alt-D delete | "
                       "Alt-M menu ".ljust(w - 1), curses.A_REVERSE)
         if self.menus:                   # menu box in the middle of the screen
@@ -4186,11 +4236,21 @@ class App:
                 scr.timeout(30)
                 try:
                     follow = scr.get_wch()
-                    keys = [f"ALT-{follow.upper()}"] if (
-                        isinstance(follow, str) and follow.isalpha()
-                        and len(follow) == 1) else [ch, follow]
+                    if follow == "[":
+                        # a key sequence curses does not know: read it to
+                        # its end, so that it is not typed into a field
+                        keys, seq = [], ""
+                        while len(seq) < 12 and not (seq and (seq[-1].isalpha()
+                                                              or seq[-1] == "~")):
+                            piece = scr.get_wch()
+                            seq += piece if isinstance(piece, str) else "?"
+                        keys = [CSI_KEYS[seq]] if seq in CSI_KEYS else []
+                    else:
+                        keys = [f"ALT-{follow.upper()}"] if (
+                            isinstance(follow, str) and follow.isalpha()
+                            and len(follow) == 1) else [ch, follow]
                 except curses.error:
-                    pass                 # a plain Esc
+                    pass                 # a plain Esc, or a cut-off sequence
                 scr.timeout(200)
             for one in keys:
                 if not self.key(scr, one):
