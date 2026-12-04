@@ -416,6 +416,10 @@ Spain:                     14:  37:  EU:   40.37:     4.88:    -1.0:  EA:
     EA,EH;
 African Italy:             33:  37:  AF:   35.67:   -12.67:    -1.0:  *IG9:
     IG9,IH9;
+Canada:                    05:  09:  NA:   44.35:    78.75:     5.0:  VE:
+    VA,VE,VO,VY;
+France:                    14:  27:  EU:   46.00:    -2.00:    -1.0:  F:
+    F,TM;
 """)
 cty = m.CountryFile(os.path.join(work, "cty.dat"))
 # cluster filters from the DX cluster menu (they need the country file above)
@@ -627,12 +631,19 @@ r = m.compute_score(sst(("K1ABC", 14030000, "AL MA"),        # Al in Massachuset
                         ("OK2BBB", 14036000, "OK"),          # exchange OK: counted as the state OK; the country OK is worked
                         ("K7XYZ", 14037000, "TOM")),         # no state: no multiplier
                     drs, srs)
-assert (r["points"], r["mults"], r["score"]) == (9, 6, 54), r
-assert m.qso_mults(srs, "OK2BBB", "JAN OK", 14e6) == [("", "OK"), ("", "dxcc:OK")]     # the state OK and the country OK are two
+assert (r["points"], r["mults"], r["score"]) == (9, 7, 63), r       # MA counts again on 40 m
+# the organiser's own scoring example: 12 QSOs, 7 state/province and 3 DX multipliers, counted per band, 120
+B80, B40, B20 = 3530000, 7030000, 14030000
+r = m.compute_score(sst(("K1VUT", B80, "DAVE MA"), ("N3QE", B80, "TIM MD"), ("VE3KI", B80, "RICH ON"),
+                        ("DK9PY", B80, "ARMIN DX"), ("K4BAI", B40, "JOHN GA"), ("K1RV", B40, "PI MA"),
+                        ("N1VH", B40, "MARTY MA"), ("K9ZO", B40, "AL IL"), ("K1DJ", B20, "RICH MA"),
+                        ("DK9PY", B20, "ARMIN DX"), ("F6HKA", B20, "BERT DX"), ("K1RV", B20, "PI MA")),
+                    drs, srs)
+assert (r["points"], r["mults"], r["score"]) == (12, 10, 120), r
+assert [n for _, _, n in r["per_qso"].values()] == [1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0]
+assert m.qso_mults(srs, "OK2BBB", "JAN OK", 14e6) == [("20m", "OK"), ("20m", "dxcc:OK")]     # the state OK and the country OK are two
 assert m.qso_mults(srs, "K1ABC", "DX", 14e6) == [] and m.qso_points(srs, "K1ABC", "CW", 14e6) == 1
-ss["contest"]["mult_per"] = "band"                              # the other reading of the rules: on each band
-assert m.compute_score(sst(("K1ABC", 14030000, "AL MA"), ("K1ABC", 7030000, "AL MA")), drs, m.score_rules(ss))["mults"] == 2
-ss["contest"]["mult_per"] = "contest"
+assert srs["mult_per"] == "band"
 apps = m.App(ss, m.Log(os.path.join(work, "sst.db"))); apps.manual_freq["A"] = 14030000
 assert apps.exch_sent() == "NAME DX" and apps.mode() == "CW"
 apps.rig.online, apps.rig.mode["A"], apps.rig.freq["A"] = True, "CW", 14030000; sents = []; apps.rig.send_cw = sents.append
