@@ -8,6 +8,7 @@ through the QRZ.com XML API. See README.md.
     python3 llog.py <contest> [logfile.db]
 """
 import argparse
+import array
 import collections
 import configparser
 import curses
@@ -18,8 +19,11 @@ import json
 import math
 import os
 import queue
+import random
 import re
 import select
+import shlex
+import shutil
 import socket
 import sqlite3
 import struct
@@ -1697,6 +1701,387 @@ class WebSpots(threading.Thread):
             self.wake.clear()
 
 
+# -------------------------------------------------------- contest simulation
+# Practice like Morse Runner: stations answer the CQ in CW over the computer's
+# sound, nothing is transmitted and nothing goes into the real log.
+SIM_RATE = 8000
+SIM_NAMES = ("AL BOB TOM JIM JOHN MIKE DAVE BILL RICK STEVE PETE JOE DAN KEN "
+             "RON ED GARY PAUL MARK HANS KLAUS UWE JAN PIOTR JOSE LUIS MARIO "
+             "PIERRE LARS OLE ANNA EVA KATE SUE MARY").split()
+US_STATES = ("AL AR AZ CA CO CT DC DE FL GA IA ID IL IN KS KY LA MA MD ME MI "
+             "MN MO MS MT NC ND NE NH NJ NM NV NY OH OK OR PA RI SC SD TN TX "
+             "UT VA VT WA WI WV WY").split()
+VE_PROVINCES = "AB BC MB NB NL NS NT NU ON PE QC SK YT".split()
+SIM_PREFIXES = ("DL DK DJ DF OK OM SP G F I EA ON PA HB9 OE SM LA OH UA "
+                "K W N VE JA").split()
+# sound players, tried in this order; each reads raw 16 bit samples
+SIM_PLAYERS = (
+    ["aplay", "-q", "-t", "raw", "-f", "S16_LE", "-r", str(SIM_RATE), "-c", "1",
+     "-B", "150000", "-"],
+    ["paplay", "--raw", f"--rate={SIM_RATE}", "--format=s16le", "--channels=1",
+     "--latency-msec=100"],
+    ["pw-cat", "--playback", "--raw", f"--rate={SIM_RATE}", "--format=s16",
+     "--channels=1", "-"])
+
+
+def morse_timing(text, wpm, farnsworth=0):
+    """A CW text as [(key down?, seconds), ...]. Characters are sent at wpm;
+    with a lower Farnsworth speed the gaps between characters and words are
+    stretched so that the text as a whole runs at that speed (ARRL timing)."""
+    dot = 1.2 / wpm
+    char_gap, word_gap = 3 * dot, 7 * dot
+    if 0 < farnsworth < wpm:
+        extra = (60 * wpm - 37.2 * farnsworth) / (wpm * farnsworth)
+        char_gap, word_gap = 3 * extra / 19, 7 * extra / 19
+    parts = []
+    for w, word in enumerate(text.upper().split()):
+        if w:
+            parts.append((False, word_gap))
+        first = True
+        for letter in word:
+            code = MORSE.get(letter)
+            if not code:
+                continue
+            if not first:
+                parts.append((False, char_gap))
+            first = False
+            for e, element in enumerate(code):
+                if e:
+                    parts.append((False, dot))
+                parts.append((True, dot if element == "." else 3 * dot))
+    return parts
+
+
+def morse_samples(text, wpm, farnsworth=0, pitch=600, volume=0.3):
+    """The text as CW audio: 16 bit samples at SIM_RATE, with soft edges."""
+    out = array.array("h")
+    ramp = int(SIM_RATE * 0.005)
+    step = 2 * math.pi * pitch / SIM_RATE
+    peak = 32767 * volume
+    for down, seconds in morse_timing(text, wpm, farnsworth):
+        count = int(round(seconds * SIM_RATE))
+        if not down:
+            out.extend(array.array("h", bytes(2 * count)))
+            continue
+        edge = min(ramp, count // 2)
+        for n in range(count):
+            gain = 1.0
+            if n < edge:
+                gain = 0.5 - 0.5 * math.cos(math.pi * n / edge)
+            elif n >= count - edge:
+                gain = 0.5 - 0.5 * math.cos(math.pi * (count - n) / edge)
+            out.append(int(peak * gain * math.sin(step * n)))
+    return out
+
+
+def sim_fill(pattern, rng):
+    """A value that fits a multiplier pattern: 'N[0-9][0-9]' -> 'N47'."""
+    out, i = "", 0
+    while i < len(pattern):
+        ch = pattern[i]
+        if ch == "[" and "]" in pattern[i:]:
+            end = pattern.index("]", i)
+            members = []
+            body = pattern[i + 1:end]
+            j = 0
+            while j < len(body):
+                if j + 2 < len(body) and body[j + 1] == "-":
+                    members += [chr(c) for c in range(ord(body[j]),
+                                                      ord(body[j + 2]) + 1)]
+                    j += 3
+                else:
+                    members.append(body[j])
+                    j += 1
+            out += rng.choice(members or ["A"])
+            i = end + 1
+        elif ch == "?":
+            out += rng.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+            i += 1
+        elif ch == "*":               # anything: a DOK-like value
+            out += rng.choice("ABCDEFGHIKLMNOPQRSTUVWXY") + f"{rng.randint(1, 60):02d}"
+            i += 1
+        else:
+            out += ch
+            i += 1
+    return out
+
+
+def calls_alike(typed, real):
+    """Whether a typed callsign is close enough to a station's for it to
+    think it was meant: a part of it, or one character different."""
+    typed, real = typed.upper(), real.upper()
+    if not typed or typed == real:
+        return False
+    if len(typed) >= 2 and typed in real:
+        return True
+    if len(typed) == len(real):
+        return sum(a != b for a, b in zip(typed, real)) == 1
+    short, long_ = sorted((typed, real), key=len)
+    return len(long_) - len(short) == 1 and any(
+        long_[:i] + long_[i + 1:] == short for i in range(len(long_)))
+
+
+def same_exchange(logged, sent):
+    """Compares a logged exchange with the one that was sent; numbers count
+    by value, so 5 and 005 are the same."""
+    norm = lambda text: [str(int(w)) if w.isdigit() else w
+                         for w in text.upper().split()]
+    return norm(logged) == norm(sent)
+
+
+class SimAudio(threading.Thread):
+    """Mixes the CW of all stations and feeds it to a sound player."""
+
+    def __init__(self, command):
+        super().__init__(daemon=True)
+        self.proc = subprocess.Popen(command, stdin=subprocess.PIPE,
+                                     stdout=subprocess.DEVNULL,
+                                     stderr=subprocess.DEVNULL)
+        self.voices = []          # [first sample, samples, tag]
+        self.pos = 0              # samples handed to the player so far
+        self.error = ""
+        self.running = True
+        self._lock = threading.Lock()
+
+    def play(self, samples, tag=""):
+        """Starts a sound now. Returns its length in seconds."""
+        with self._lock:
+            self.voices.append([self.pos, samples, tag])
+        return len(samples) / SIM_RATE
+
+    def stop(self, tag):
+        with self._lock:
+            self.voices = [v for v in self.voices if v[2] != tag]
+
+    def mix(self, count):
+        """The next samples of all sounds together."""
+        chunk = array.array("h", bytes(2 * count))
+        with self._lock:
+            for start, samples, _ in self.voices:
+                offset = self.pos - start
+                for n in range(max(-offset, 0), min(count, len(samples) - offset)):
+                    value = chunk[n] + samples[offset + n]
+                    chunk[n] = max(-32767, min(32767, value))
+            self.pos += count
+            self.voices = [v for v in self.voices if v[0] + len(v[1]) > self.pos]
+        return chunk
+
+    def run(self):
+        started = time.time()
+        while self.running:
+            # stay about a tenth of a second ahead of real time
+            due = int((time.time() - started + 0.12) * SIM_RATE) - self.pos
+            if due < SIM_RATE // 50:
+                time.sleep(0.01)
+                continue
+            try:
+                self.proc.stdin.write(self.mix(min(due, SIM_RATE // 4)).tobytes())
+                self.proc.stdin.flush()
+            except (OSError, ValueError) as exc:
+                self.error = f"the sound player stopped ({exc})"
+                break
+        self.running = False
+
+    def close(self):
+        self.running = False
+        try:
+            self.proc.stdin.close()
+            self.proc.terminate()
+        except OSError:
+            pass
+
+
+class Sim:
+    """The simulated stations. The operator's messages come in through
+    sent(); what was logged through logged(); tick() lets time pass."""
+    CQ, EXCH, TU, MYCALL, HISCALL, B4, QRZ, AGN, NR, CALLQ = range(1, 11)
+
+    def __init__(self, cfg, rules, countries, calls, mycall, audio,
+                 clock=time.time, rng=None):
+        self.cfg, self.rules, self.countries = cfg, rules, countries
+        self.mycall, self.audio, self.clock = mycall, audio, clock
+        self.rng = rng or random.Random()
+        self.pool = self.caller_pool(calls)
+        self.callers = []         # stations that want a QSO right now
+        self.events = []          # (time, function)
+        self.results = []         # (logged call, logged exchange, problem)
+        self.used = set()
+        self.tx_until = 0         # when the operator's own sending ends
+        self._tx = 0              # counts the operator's transmissions
+        self.sends_rst = "{RST}" in cfg["contest"].get("run_f2", "")
+
+    # ---- settings, read each time so that the menu takes effect at once
+    def number(self, name, default, low, high):
+        try:
+            return max(low, min(high, int(float(self.cfg["sim"].get(name, default)))))
+        except ValueError:
+            return default
+
+    wpm = property(lambda self: self.number("wpm", 22, 5, 60))
+    farnsworth = property(lambda self: self.number("farnsworth", 0, 0, 60))
+    activity = property(lambda self: self.number("activity", 1, 1, 8))
+    pitch = property(lambda self: self.number("pitch", 600, 300, 1000))
+
+    # ---- who calls, and what they send
+    def caller_pool(self, calls):
+        wanted = self.cfg["contest"].get("sim_countries", "").upper().replace(
+            ",", " ").split()
+        pool = []
+        for call in calls:
+            if not is_call(call) or "/" in call or call == self.mycall:
+                continue
+            if wanted:
+                land = self.countries.lookup(call) if self.countries else None
+                if not (land["prefix"].upper() in wanted if land
+                        else call.startswith(tuple(wanted))):
+                    continue
+            pool.append(call)
+        letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        while len(pool) < 300:        # too few known calls: invent some
+            prefix = self.rng.choice(wanted or SIM_PREFIXES)
+            pool.append(prefix + ("" if prefix[-1].isdigit() else
+                                  str(self.rng.randint(0, 9)))
+                        + "".join(self.rng.choice(letters)
+                                  for _ in range(self.rng.randint(2, 3))))
+        return pool
+
+    def exchange_for(self, call):
+        con = self.cfg["contest"]
+        template = con.get("sim_exchange", "").strip()
+        if not template:              # derived from the contest's rules
+            parts = ["{NR}"] if "#" in con["exchange_sent"] else []
+            if self.rules.get("mult_zone"):
+                parts.append("{ZONE}")
+            elif self.rules.get("mults"):
+                parts.append("{MULT}")
+            template = " ".join(parts) or "{NR}"
+        land = self.countries.lookup(call) if self.countries else None
+        prefix = land["prefix"].upper() if land else ""
+        patterns = self.rules.get("mults") or ["*"]
+        # a pattern with wildcards stands for many values: pick it more often
+        weights = [20 if any(c in p for c in "[*?") else 1 for p in patterns]
+        values = {
+            "NR": f"{self.rng.randint(1, 30 + 4 * len(self.results)):03d}",
+            "ZONE": f"{int(land['cq']):02d}" if land and str(land.get("cq", "")).isdigit()
+                    else f"{self.rng.randint(1, 40):02d}",
+            "MULT": sim_fill(self.rng.choices(patterns, weights)[0], self.rng),
+            "NAME": self.rng.choice(SIM_NAMES),
+            "SPC": (self.rng.choice(US_STATES) if prefix == "K" else
+                    self.rng.choice(VE_PROVINCES) if prefix == "VE" else "DX"),
+            "DOK": sim_fill("*", self.rng)}
+        return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)),
+                      template)
+
+    def new_caller(self, worked):
+        for _ in range(200):
+            call = self.rng.choice(self.pool)
+            if call not in self.used and call not in worked:
+                break
+        self.used.add(call)
+        offset = 0 if self.activity == 1 else self.rng.randint(-250, 250)
+        return {"call": call, "exch": self.exchange_for(call), "state": "calling",
+                "pitch": max(300, self.pitch + offset), "patience": 3}
+
+    # ---- sound and time
+    def say(self, caller, text, delay):
+        def start():
+            if caller in self.callers:
+                self.audio.play(morse_samples(text, self.wpm, self.farnsworth,
+                                              caller["pitch"], 0.22), caller["call"])
+        self.events.append((self.clock() + delay, start))
+
+    def tick(self):
+        now = self.clock()
+        due = [e for e in self.events if e[0] <= now]
+        self.events = [e for e in self.events if e[0] > now]
+        for _, action in sorted(due, key=lambda e: e[0]):
+            action()
+
+    def stop_tx(self):
+        """The operator stopped his own message: nobody reacts to it."""
+        self.audio.stop("me")
+        self._tx += 1
+        self.tx_until = self.clock()
+
+    # ---- the operator sent something
+    def sent(self, keys, text, call, worked=()):
+        length = self.audio.play(morse_samples(text, self.wpm, 0, self.pitch), "me")
+        self._tx += 1
+        number = self._tx
+        self.tx_until = self.clock() + length
+        keys, call, worked = list(keys), call.upper(), set(worked)
+        self.events.append((self.tx_until, lambda: number == self._tx
+                            and self.react(keys, call, worked)))
+        return length
+
+    def react(self, keys, call, worked):
+        in_qso = [c for c in self.callers if c["state"] == "qso"]
+        pause = lambda: self.rng.uniform(0.3, 0.9)
+        exchange = lambda c: ("5NN " if self.sends_rst else "") + c["exch"]
+        if self.B4 in keys:
+            self.callers = [c for c in self.callers if c["call"] != call]
+        elif self.HISCALL in keys or (self.EXCH in keys and call):
+            target = next((c for c in self.callers if c["call"] == call), None)
+            if target:
+                for other in in_qso:              # only one QSO at a time
+                    if other is not target:
+                        other["state"] = "calling"
+                target["state"] = "qso"
+                if self.EXCH in keys:
+                    self.say(target, exchange(target), pause())
+            else:                                 # not quite: they say it again
+                for c in self.callers:
+                    if calls_alike(call, c["call"]):
+                        self.say(c, c["call"], pause())
+        elif self.EXCH in keys:
+            for c in in_qso:
+                self.say(c, exchange(c), pause())
+        if self.AGN in keys or self.NR in keys:
+            for c in in_qso or self.callers:
+                self.say(c, exchange(c) if c["state"] == "qso" else c["call"], pause())
+        if self.CALLQ in keys:
+            for c in in_qso or self.callers:
+                self.say(c, c["call"], pause())
+        if self.TU in keys:
+            self.callers = [c for c in self.callers if c["state"] != "qso"]
+        if self.TU in keys or self.CQ in keys or self.QRZ in keys:
+            # those still waiting call again, as long as their patience
+            # lasts, and new stations join
+            for c in self.callers:
+                c["patience"] -= 1
+            self.callers = [c for c in self.callers if c["patience"] > 0]
+            for _ in range(max(self.rng.randint(1, self.activity) - len(self.callers), 0)):
+                self.callers.append(self.new_caller(worked))
+            for c in self.callers:
+                if c["state"] == "calling":
+                    self.say(c, c["call"], self.rng.uniform(0.2, 1.2))
+
+    # ---- the operator logged a QSO
+    def logged(self, call, exch):
+        """Compares the log entry with what the station really sent.
+        Returns the verdict for the message line."""
+        call = call.upper()
+        station = (next((c for c in self.callers if c["state"] == "qso"), None)
+                   or next((c for c in self.callers if c["call"] == call), None))
+        if not station:
+            problem = "nobody was in QSO with you"
+        elif station["call"] != call:
+            problem = f"the callsign was {station['call']}"
+        elif not same_exchange(exch, station["exch"]):
+            problem = f"the exchange was {station['exch']}"
+        else:
+            problem = ""
+        if station:
+            station["state"] = "qso"      # he is done when the TU has gone out
+        self.results.append((call, exch, problem))
+        return f"Logged {call}: " + ("correct" if not problem else "WRONG - " + problem)
+
+    def summary(self):
+        wrong = sum(1 for r in self.results if r[2])
+        return (f"{len(self.results)} QSOs logged, {len(self.results) - wrong} "
+                f"correct, {wrong} wrong")
+
+
 # --------------------------------------------------------------------- qrz
 def parse_qrz(xml_text):
     """Returns (session dict, callsign dict) with namespace-free tags."""
@@ -2075,6 +2460,8 @@ def load_config(config_dir, contest):
                                "sota_port": "7300"},
                    "backup": {"minutes": "5", "keep": "50", "folder": ""},
                    "cw": {"enter_sends": "yes", "cq_pause": "3"},
+                   "sim": {"wpm": "22", "farnsworth": "0", "activity": "1",
+                           "pitch": "600", "player": ""},
                    "contest": {"contest": "", "exchange_sent": "",
                                "category_operator": "SINGLE-OP",
                                "email": "", "specific": "",
@@ -2250,6 +2637,8 @@ class App:
         self.menus = []       # open menus, the last one is shown (see main_menu)
         self.cw_until = 0     # until when a CW message is probably still sent
         self.cq_auto = False  # F11: the CQ message is repeated
+        self.sim = None       # the contest simulation while it runs
+        self.real = None      # what the simulation put aside: (log, operating mode)
         self.rtty_rx = ""     # decoded RTTY text (KX2), shown above the entry rows
         self.rtty_line = ""   # text typed into the RTTY send line
         self.rtty_focus = False   # the cursor is in the RTTY send line
@@ -2315,6 +2704,8 @@ class App:
 
     def mode(self, row=None):
         row = row or self.row
+        if self.sim:
+            return "CW"
         if self.forced_mode:             # 'mode = RTTY' in the contest file
             return self.forced_mode
         if self.rig.online and self.rig.mode[row]:
@@ -2325,7 +2716,7 @@ class App:
         """The mode to display: the one the radio is really in while it is
         connected, even when the contest file fixes the mode that is logged."""
         row = row or self.row
-        if self.rig.online and self.rig.mode[row]:
+        if not self.sim and self.rig.online and self.rig.mode[row]:
             return RIG_MODES.get(self.rig.mode[row], self.rig.mode[row])
         return self.mode(row)
 
@@ -2421,6 +2812,8 @@ class App:
         exchange_prefill that knows one, or ''."""
         serial = "#" in self.cfg["contest"]["exchange_sent"]
         for source in self.prefill:
+            if source == "history" and self.sim:
+                continue             # invented stations have no history
             if source == "zone":
                 land = self.countries.lookup(call)
                 if land and str(land.get("cq", "")).isdigit():
@@ -2519,6 +2912,8 @@ class App:
         return " ".join(text.upper().split())
 
     def cw_ready(self):
+        if self.sim:                     # the simulation is always in CW
+            return True
         return self.rig.online and (self.rig.mode.get(self.row) or "") in ("CW", "CWR")
 
     def keyset(self):
@@ -2534,7 +2929,8 @@ class App:
     VOICE_MODES = ("USB", "LSB", "AM", "FM")
 
     def voice_ready(self):
-        return self.rig.online and (self.rig.mode.get(self.row) or "") in self.VOICE_MODES
+        return (not self.sim and self.rig.online
+                and (self.rig.mode.get(self.row) or "") in self.VOICE_MODES)
 
     def voice_memory(self, key):
         """Voice memory of the radio behind a message key, 0 for none:
@@ -2584,11 +2980,21 @@ class App:
                             for n in numbers]
         return " ".join(part for part in parts if part)
 
-    def send_text(self, text):
-        """Hands a CW text to the radio. Returns True if it went out."""
+    def send_text(self, text, keys=()):
+        """Hands a CW text to the radio. Returns True if it went out. keys
+        are the message keys the text was made of."""
         raw_mode = self.rig.mode.get(self.row) or ""
         if not text:
             return False
+        if self.sim:
+            # the simulation: to the loudspeaker and the simulated stations,
+            # never to the radio
+            worked = {q["call"] for q in self.log.rows()
+                      if band_of(q["freq_hz"]) == band_of(self.freq() or 0)}
+            self.cw_until = time.time() + self.sim.sent(
+                keys, text, self.val["call"], worked)
+            self.msg = f"SIM: {text} ...  (Esc stops)"
+            return True
         if not self.rig.online:
             self.msg = "Rig offline - cannot send CW."
         elif self.rtty_shown():
@@ -2620,7 +3026,7 @@ class App:
             self.msg = f"F{number} has no message in {mode}."
         elif "{CALL}" in template.upper() and not is_call(call):
             self.msg = f"F{number} {label} needs a callsign in the call field."
-        elif self.send_text(self.keys_text([number])):
+        elif self.send_text(self.keys_text([number]), [number]):
             entry = self.entry[self.row]
             if "{EXCH}" in template.upper() and is_call(call):
                 # the exchange has gone out: keep its number for this QSO
@@ -2630,9 +3036,119 @@ class App:
             elif (number == 4 and self.esm_mode == "sp" and is_call(call)):
                 entry["esm_sent"] = call         # called him by hand
 
+    # ---- contest simulation (menu): CW practice against simulated stations
+    def sim_player(self):
+        """The command that plays the sound, or [] if there is none."""
+        own = self.cfg["sim"].get("player", "").strip()
+        if own:
+            return shlex.split(own)
+        return next((cmd for cmd in SIM_PLAYERS if shutil.which(cmd[0])), [])
+
+    def sim_start(self):
+        if self.sim:
+            return
+        command = self.sim_player()
+        if self.forced_mode not in ("", "CW"):
+            self.msg = (f"The simulation is CW practice; this contest is "
+                        f"{self.forced_mode}.")
+        elif not command:
+            self.msg = ("No sound player found: install aplay (alsa-utils), "
+                        "paplay or pw-cat, or set player in [sim] of config.ini.")
+        else:
+            try:
+                audio = SimAudio(command)
+            except OSError as exc:
+                self.msg = f"Simulation not started: {command[0]}: {exc}"
+                return
+            audio.start()
+            calls = set(self.partial.calls) | set(self.history.calls)
+            self.sim = Sim(self.cfg, self.scoring, self.countries, sorted(calls),
+                           self.mycall, audio)
+            # a log of its own, in memory: the real one is not touched
+            self.real = (self.log, self.esm_mode)
+            self.log, self.esm_mode = Log(":memory:"), "run"
+            self.sim_reset()
+            self.msg = ("SIMULATION started - nothing is transmitted. Call CQ "
+                        "(F1 or Enter); stop it in the menu (Alt-M, M).")
+
+    def sim_stop(self):
+        if not self.sim:
+            return
+        text = self.sim.summary() + ", " + self.score_text().strip(" |")
+        self.sim.audio.close()
+        self.sim = None
+        self.log, self.esm_mode = self.real
+        self.sim_reset()
+        self.msg = "Simulation ended: " + text
+
+    def sim_reset(self):
+        """After the log was exchanged: nothing of the other one stays."""
+        self._score, self._logged, self._log_exch = (None, None), (None, set()), (None, {})
+        self.edit, self.cq_auto = None, False
+        for row in ("A", "B"):
+            self.entry[row] = self.new_entry()
+
+    def sim_tick(self):
+        if not self.sim:
+            return
+        self.sim.tick()
+        if self.sim.audio.error:
+            problem = self.sim.audio.error
+            self.sim_stop()
+            self.msg += f" - {problem}."
+
+    def sim_menu(self, index=0):
+        sim = Sim.__new__(Sim)           # only to read the settings
+        sim.cfg = self.cfg
+        player = self.sim_player()
+        return {"title": "Simulation", "index": index, "info": [
+            "CW practice with simulated stations that answer your CQ, for",
+            "this contest's exchange and scoring. Nothing is transmitted and",
+            "the real log is not touched. Sound: "
+            + (player[0] if player else "no player found (aplay, paplay, pw-cat)")],
+            "items": [
+                ("s", "Stop the simulation" if self.sim else "Start the simulation",
+                 "sim_toggle"),
+                ("w", f"Speed: {sim.wpm} WPM (change)", "sim_wpm"),
+                ("f", "Farnsworth speed: " + (
+                    f"{sim.farnsworth} WPM" if 0 < sim.farnsworth < sim.wpm
+                    else "off") + " (change)", "sim_farnsworth"),
+                ("a", f"Stations calling at once: up to {sim.activity} (change)",
+                 "sim_activity")]}
+
+    SIM_ACTIONS = ("sim_toggle", "sim_wpm", "sim_farnsworth", "sim_activity")
+
+    def sim_action(self, action):
+        if action == "sim_toggle":
+            self.sim_stop() if self.sim else self.sim_start()
+            return
+        name, low, high, what = {
+            "sim_wpm": ("wpm", 5, 60, "Speed of the stations and of your own "
+                                      "messages in WPM, 5 to 60"),
+            "sim_farnsworth": ("farnsworth", 0, 60,
+                               "Farnsworth speed in WPM: the characters keep "
+                               "the speed above, the gaps are stretched to "
+                               "this overall speed; 0 = off"),
+            "sim_activity": ("activity", 1, 8, "Most stations that call at "
+                                               "the same time, 1 to 8")}[action]
+
+        def save(value, name=name, low=low, high=high):
+            if not value.strip().isdigit() or not low <= int(value) <= high:
+                self.msg = f"Not changed: a number from {low} to {high}."
+                return
+            problem = self.save_setting("sim", **{name: str(int(value))})
+            self.msg = f"Simulation: {name} is now {int(value)}{problem}."
+            if name in ("wpm", "farnsworth"):
+                wpm = int(self.cfg["sim"]["wpm"])
+                slow = int(self.cfg["sim"]["farnsworth"])
+                if slow >= wpm:
+                    self.msg += " Farnsworth is off: it must be below the speed."
+        self.prompt = {"text": what + ": ", "value": "", "action": save}
+
     # ---- RTTY lines (KX2 in RTTY): decoded text and a line to send text
     def rtty_shown(self):
-        return (self.rig.online and self.rig.model.upper() == "KX2"
+        return (not self.sim and self.rig.online
+                and self.rig.model.upper() == "KX2"
                 and (self.rig.mode.get(self.row) or "") in ("RTTY", "RTTYR"))
 
     def rtty_tick(self):
@@ -2717,7 +3233,7 @@ class App:
                 return True
             return False
         text = self.keys_text([1])
-        if self.send_text(text):
+        if self.send_text(text, [1]):
             self.cq_sent = (time.time(), text)
             self.cq_rtty, self.cq_idle = self.rtty_shown(), 0
             return True
@@ -2729,7 +3245,9 @@ class App:
             return
         started, text = self.cq_sent
         due = started + cw_seconds(text, self.rig.wpm) + self.cq_pause()
-        if not text:                 # voice: the radio tells when it is finished
+        if self.sim:
+            due = self.sim.tx_until + self.cq_pause()
+        elif not text:                 # voice: the radio tells when it is finished
             if self.rig.voice_busy:
                 return
             if not self.rig.voice_ok:
@@ -2773,7 +3291,7 @@ class App:
         elif not call and esm:
             # ESM, empty call field: CQ when running, own call in S&P
             keys, prefix, _, _ = self.esm_next()
-            self.send_text(self.keys_text(keys, prefix))
+            self.send_text(self.keys_text(keys, prefix), keys)
         elif self.focus == 0 and parse_freq(call) and not is_call(call):
             self.set_freq(parse_freq(call))
             self.val["call"] = ""
@@ -2868,7 +3386,7 @@ class App:
             entry["dupe_told"] = self.dupe_ok = call
             text = self.dupe_text(self.dupe())
             if step == "dupe_run":
-                self.send_text(self.keys_text(keys))
+                self.send_text(self.keys_text(keys), keys)
                 self.msg = text + " - told him. Enter again works him anyway."
             else:
                 self.msg = text + " - not calling. Enter again calls anyway."
@@ -2880,7 +3398,7 @@ class App:
         if not entry["esm_exch"]:
             # the exchange (running number) stays the same for this QSO
             entry["esm_exch"] = self.exch_sent()
-        self.send_text(self.keys_text(keys, prefix))
+        self.send_text(self.keys_text(keys, prefix), keys)
         if logs:
             sent = self.msg
             self.log_qso(call)
@@ -2934,7 +3452,7 @@ class App:
         return segments, note
 
     def log_qso(self, call):
-        info = self.qrz.info(call) or {}
+        info = {} if self.sim else self.qrz.info(call) or {}
         self.log.add(
             ts=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             mycall=self.mycall, call=call, freq_hz=self.freq(),
@@ -2946,13 +3464,18 @@ class App:
             grid=self.val["loc"], country=info.get("country", ""))
         self.log.delete_later(call, band_of(self.freq()))   # no longer "later"
         self.msg = f"Logged {call} in row {self.row}"
+        if self.sim:                     # was it copied correctly?
+            self.msg = self.sim.logged(call, self.val["exch"].strip())
         self.clear()
 
     def leave_call_field(self):
-        if is_call(self.val["call"]):
+        if is_call(self.val["call"]) and not self.sim:
             self.qrz.request(self.val["call"])
 
     def export(self, kind):
+        if self.sim:
+            self.msg = "The simulation's log is not exported."
+            return
         stem = os.path.splitext(self.log.path)[0]
         try:
             if kind == "adif":
@@ -3053,7 +3576,7 @@ class App:
     def auto_backup(self, force=False):
         """Copies the log file every few minutes if it has changed since the
         last copy; force=True (on quit) skips the waiting time."""
-        if not self.backup_every:
+        if not self.backup_every or self.sim:
             return None
         if not force and time.time() - self.backup_at < self.backup_every:
             return None
@@ -3070,6 +3593,9 @@ class App:
 
     def manual_backup(self):
         """Menu: the same kind of copy as the periodic backup, right now."""
+        if self.sim:
+            self.msg = "The simulation's log is not backed up."
+            return
         try:
             target = self.log.backup(self.backup_folder, self.backup_keep)
         except (OSError, sqlite3.Error) as exc:
@@ -3092,6 +3618,8 @@ class App:
             ("p", f"Auto CQ (F11) pause: {self.cq_pause():g} s (change)",
              "cq_pause"),
             ("d", "DX cluster ...", "cluster"),
+            ("m", "Simulation (CW practice)" + (": RUNNING" if self.sim else "")
+                  + " ...", "sim"),
             ("t", "ATU tune (transmits)", "atu"), ("q", "Quit", "quit")]}
 
     def radio_menu(self):
@@ -3425,6 +3953,11 @@ class App:
                         "ESM off: Enter only logs") + f"{problem}."
         elif action == "backup":
             self.manual_backup()
+        elif action == "sim":
+            self.menus = [self.main_menu(), self.sim_menu()]
+            self.menus[0]["index"] = 8           # Esc returns to "Simulation"
+        elif action in self.SIM_ACTIONS:
+            self.sim_action(action)
         elif action == "cluster":
             self.menus = [self.main_menu(), self.cluster_menu()]
             self.menus[0]["index"] = 7           # Esc returns to "DX cluster"
@@ -3445,6 +3978,8 @@ class App:
                                    f"{self.cq_pause():g}; Enter saves, Esc "
                                    "cancels): ",
                            "value": "", "action": save}
+        elif action == "esm_mode" and self.sim:
+            self.msg = "The simulation is for running (calling CQ) only."
         elif action == "esm_mode":
             self.esm_mode = "sp" if self.esm_mode == "run" else "run"
             self.msg = ("Run: Enter answers callers with their call and your "
@@ -3513,7 +4048,11 @@ class App:
             self.clear()
             self.spot = ""
             self.msg = "Cleared."
-            if self.rig.rtty_busy():             # RTTY text is going out
+            if self.sim:
+                if time.time() < self.cw_until:
+                    self.sim.stop_tx()
+                    self.cw_until = 0
+            elif self.rig.rtty_busy():           # RTTY text is going out
                 self.rig.rtty_abort()
                 self.msg = "Cleared. RTTY sending stopped."
             elif self.rig.voice_busy:            # a voice memory is playing
@@ -3811,6 +4350,9 @@ class App:
 
     def spot_send(self):
         """Alt-S: spot the station in the call field, or else the last QSO."""
+        if self.sim:
+            self.msg = "Simulated stations are not spotted."
+            return
         call, hz = self.val["call"], self.freq()
         if not is_call(call):
             last = self.log.newest()
@@ -3922,7 +4464,8 @@ class App:
         rig = (self.rig.model or "RIG ok") if self.rig.online \
             else "RIG offline (manual)"
         utc = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S") + "Z"
-        head = (f" {self.mycall} {self.cfg['contest']['contest']} | "
+        head = ((" SIMULATION |" if self.sim else "") +
+                f" {self.mycall} {self.cfg['contest']['contest']} | "
                 + ("RUN | " if self.esm_mode == "run" else "S&P | ") +
                 f"Row {self.row} {band_of(self.freq() or 0) or '-'} "
                 f"{self.mode_text()} | {rig} | {self.score_text()}"
@@ -4234,6 +4777,7 @@ class App:
             self.sync_prefill()
             self.auto_backup()
             self.auto_cq_tick()
+            self.sim_tick()
             self.rtty_tick()
             if self.cluster.reply:
                 self.msg, self.cluster.reply = self.cluster.reply, ""
@@ -4314,6 +4858,7 @@ def main():
     try:
         curses.wrapper(app.run)
     finally:
+        app.sim_stop()                   # the real log is back for the backup
         app.cluster.close()              # log out of the cluster nodes
         app.sota.close()
         if app.rigctld.ours():           # a rigctld we started ends with us

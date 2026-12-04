@@ -58,6 +58,16 @@ RTTY use the same path but have only run in the test): `w KY TEXT;TB;`
 reaches the radio as a whole, is transmitted, and the radio goes back to receive by itself. The
 IC-705 has not run with llog at all.
 
+## The contest simulation
+
+The menu's simulation (class `Sim`, `SimAudio`) plays CW through a system
+sound player and swaps `App.log` for an in-memory log while it runs. Two
+things must stay true: while `App.sim` is set nothing may reach the radio or
+the cluster (`send_text` returns before the rig code), and the real log must
+come back in `sim_stop`. The sound itself has never been heard: it was
+developed without a sound device, and the player command lines for `paplay`
+and `pw-cat` are from memory.
+
 ## Things learned the hard way
 
 - On Elecraft radios VFO A is always the operating VFO, hence the retune

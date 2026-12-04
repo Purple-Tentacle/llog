@@ -125,6 +125,9 @@ port = {csrv.getsockname()[1]}
 call = da2it-1
 [cw]
 cq_pause = 1
+[sim]
+player = cat
+wpm = 40
 """)
 EX = os.path.join(os.path.dirname(HERE), "examples")
 open(os.path.join(work, "contests", "wsa.ini"), "w").write(
@@ -227,6 +230,15 @@ send("z", 0.3); send("\x7f", 0.3); pump(5.0)                                 # a
 n_rcq = state["rtty_sent"].count("CQ TEST"); pump(6.0); assert state["rtty_sent"].count("CQ TEST") == n_rcq
 state["mode"]["A"] = was_mode; pump(2.5); n_tb = state["cmds"].count("w TB;")
 pump(1.5); assert state["cmds"].count("w TB;") == n_tb       # not in RTTY: the radio is not asked for text
+# contest simulation from the menu: sound to a player (here: cat), nothing to the radio, nothing in the log
+n_b = sum(c.startswith("b ") for c in state["cmds"])
+send("\x1bm", 0.3); send("m", 0.3); assert b"Start the simulation" in screen and b"Speed: 40 WPM" in screen
+send("s", 0.5); assert b"SIMULATION" in screen and b"SIMULATION started" in screen
+mark = len(screen); send("\x1bOP", 0.5)
+assert b": CQ TEST DA2IT DA2IT K ...  (Esc stops)" in screen[mark:]         # F1 goes to the loudspeaker ("SIM: ...")
+pump(3.0); send("\x1bm", 0.3); send("m", 0.3); assert b"Stop the simulation" in screen
+send("s", 0.5); assert b"Simulation ended: 0 QSOs logged" in screen
+assert sum(c.startswith("b ") for c in state["cmds"]) == n_b                # the radio was not keyed
 # Ctrl-PgDn / Ctrl-PgUp arrive as key sequences; they reach llog as keys and are not typed into the field
 send("zz1", 0.3); send("\x1b[6;5~", 0.5); assert b"Esc clears it" in screen
 send("\x1b[5;5~", 0.3); send("\x1b[1;5P", 0.3)                              # and an unknown sequence is dropped
@@ -815,6 +827,118 @@ appj.key(None, "CTRL-PGUP"); assert taken() == ("K3CC", 14020000)
 appj.key(None, "CTRL-PGUP"); assert taken() == ("K1AA", 14010000)
 appj.key(None, "CTRL-PGUP"); assert taken() == ("K1AA", 14010000) and "No entry below" in appj.msg
 appj.manual_freq["A"] = 7030000; appj.clear(); appj.key(None, "CTRL-PGDN"); assert "Nothing in the panel" in appj.msg
+# ------------------------------------------------------------------ contest simulation
+import random, array, fnmatch
+assert abs(sum(t for _, t in m.morse_timing("PARIS PARIS", 20)) - m.cw_seconds("PARIS PARIS", 20)) < 1e-9
+slow = m.morse_timing("PARIS PARIS", 20, 10)
+assert abs(sum(t for _, t in slow) - 10.4747) < 0.01                       # overall 10 WPM ...
+assert min(t for down, t in slow if down) == 0.06 and m.morse_timing("E E", 20, 25) == m.morse_timing("E E", 20)   # ... characters at 20
+snd = m.morse_samples("E", 20, 0, 600)
+assert len(snd) == 480 and snd[0] == 0 and abs(snd[1]) < 400 and 9000 < max(snd) < 9900   # 60 ms, soft start
+rngt = random.Random(3)
+assert all(len(v) == 3 and v[0] == "N" and v[1:].isdigit() for v in (m.sim_fill("N[0-9][0-9]", rngt) for _ in range(20)))
+assert m.sim_fill("DVN", rngt) == "DVN" and m.sim_fill("[A-C]", rngt) in "ABC" and len(m.sim_fill("*", rngt)) == 3
+assert m.calls_alike("K1AB", "K1ABC") and m.calls_alike("K1ABD", "K1ABC") and m.calls_alike("K1ABCD", "K1ABC")
+assert not m.calls_alike("K1ABC", "K1ABC") and not m.calls_alike("DL1", "K1ABC") and not m.calls_alike("", "K1ABC")
+assert m.same_exchange("5", "005") and m.same_exchange("bob ma", "BOB MA") and not m.same_exchange("BOB", "BOB MA")
+class FakeAudio:
+    error = ""
+    def __init__(self): self.played, self.stopped = [], []
+    def play(self, samples, tag=""): self.played.append((tag, len(samples))); return len(samples) / m.SIM_RATE
+    def stop(self, tag): self.stopped.append(tag)
+    def close(self): self.closed = True
+# the mixer: two sounds at once are added and limited
+mix = m.SimAudio(["cat"]); mix.play(array.array("h", [1000, 2000, 30000]), "a"); mix.play(array.array("h", [5, 5, 30000, 7]), "b")
+assert list(mix.mix(2)) == [1005, 2005] and list(mix.mix(3)) == [32767, 7, 0] and mix.voices == []
+mix.play(array.array("h", [9] * 10), "me"); mix.stop("me"); assert list(mix.mix(2)) == [0, 0]; mix.close()
+# the simulated stations, with a clock that the test moves
+sc = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); sc["sim"]["wpm"] = "30"
+T = [1000.0]; fa = FakeAudio()
+sim = m.Sim(sc, m.score_rules(sc), cty, ["K1ABC", "OK1AAA", "DL1ABC", "EA8XX", "N2XX", "DA2IT", "BAD"], "DA2IT", fa,
+            clock=lambda: T[0], rng=random.Random(5))
+assert len(sim.pool) >= 300 and "DA2IT" not in sim.pool and "BAD" not in sim.pool and sim.sends_rst
+assert sim.exchange_for("K1ABC") == "05" and sim.exchange_for("OK1AAA") == "15"        # CQ WW: the zone of the country
+def op(keys, call=""):
+    T[0] += sim.sent(keys, "X", call) + 0.01; sim.tick()
+def wait(seconds=2.0):
+    T[0] += seconds; sim.tick()
+op([1]); assert len(sim.callers) == 1 and fa.played[0][0] == "me"            # CQ: one station (activity 1) ...
+him = sim.callers[0]; wait(); assert fa.played[-1][0] == him["call"]          # ... sends its callsign
+n_p = len(fa.played); op([5, 2], him["call"][:-1]); wait()                    # a part of his callsign: he repeats it
+assert him["state"] == "calling" and fa.played[-1][0] == him["call"] and len(fa.played) == n_p + 2
+op([5, 2], "ZZ9ZZZ"); n_p = len(fa.played); wait(); assert len(fa.played) == n_p     # somebody else: silence
+op([5, 2], him["call"]); assert him["state"] == "qso"; n_p = len(fa.played); wait()
+assert len(fa.played) == n_p + 1                                              # his exchange
+op([8]); n_p = len(fa.played); wait(); assert len(fa.played) == n_p + 1       # AGN: once more
+assert sim.logged(him["call"], str(int(him["exch"]))) == f"Logged {him['call']}: correct"   # 5 = 05
+op([3]); assert him not in sim.callers and len(sim.callers) == 1              # TU: he is done, the next one calls
+two = sim.callers[0]; assert two["call"] != him["call"]
+op([5, 2], two["call"]); wait()
+assert "WRONG - the exchange was " + two["exch"] in sim.logged(two["call"], "39" if two["exch"] != "39" else "38")
+op([3]); three = sim.callers[0]; op([5, 2], three["call"])
+assert "WRONG - the callsign was " + three["call"] in sim.logged(three["call"] + "X", three["exch"])
+op([3]); sim.callers = []; assert "nobody was in QSO" in sim.logged("K9XX", "05")
+assert sim.summary() == "4 QSOs logged, 1 correct, 3 wrong"
+op([1]); c = sim.callers[0]; op([7]); op([7]); assert c in sim.callers; op([7]); assert c not in sim.callers   # patience
+op([1]); c = sim.callers[0]; op([6], c["call"]); assert c not in sim.callers                                      # QSO B4
+op([1]); sim.stop_tx(); n_c = len(sim.callers); n_p = len(fa.played); wait(5); assert "me" in fa.stopped
+sc["sim"]["activity"] = "5"; seen = set()
+for _ in range(30):
+    sim.callers = []; op([1]); seen.add(len(sim.callers)); assert len({c["pitch"] for c in sim.callers}) >= min(len(sim.callers), 2) - 1
+assert seen <= {1, 2, 3, 4, 5} and len(seen) >= 3                             # pile-ups of different size
+# other contests: the exchange comes from their rules
+ws = m.load_config(work, os.path.join(EX, "wna.ini")); simw = m.Sim(ws, m.score_rules(ws), cty, [], "DA2IT", FakeAudio(), rng=random.Random(2))
+assert all(any(fnmatch.fnmatchcase(v, pat) for pat in m.score_rules(ws)["mults"]) for v in [simw.exchange_for("DL1ABC") for _ in range(50)])
+assert all(c.startswith(("DA", "DB", "DC", "DD", "DE", "DF", "DG", "DH", "DI", "DJ", "DK", "DL", "DM", "DN", "DO", "DP", "DQ", "DR")) for c in simw.pool[:100])   # sim_countries = DL
+ws["contest"]["exchange_sent"] = "# N13"; parts = simw.exchange_for("DL1ABC").split()
+assert len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 3          # with a running number
+st = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); sims = m.Sim(st, m.score_rules(st), cty, [], "DA2IT", FakeAudio(), rng=random.Random(2))
+name, where = sims.exchange_for("K1ABC").split(); assert name in m.SIM_NAMES and where in m.US_STATES and not sims.sends_rst
+assert sims.exchange_for("VE3XX").split()[1] in m.VE_PROVINCES and sims.exchange_for("DL1ABC").split()[1] == "DX"
+# in llog: started from the menu, ESM works the stations, the real log and the radio stay untouched
+sc["sim"]["player"] = "cat"; sc["sim"]["wpm"] = "30"
+apps2 = m.App(sc, m.Log(os.path.join(work, "simreal.db"))); apps2.manual_freq["A"] = 14030000
+apps2.log.add(ts="2026-11-28 10:00:00", mycall="DA2IT", call="K9REAL", freq_hz=14030000, mode="CW",
+              rst_s="599", rst_r="599", exch_s="14", exch_r="04")
+real_log = apps2.log; keyed = []; apps2.rig.send_cw = keyed.append
+apps2.menus = [apps2.main_menu()]; assert apps2.menus[0]["items"][8] == ("m", "Simulation (CW practice) ...", "sim")
+apps2.menu_key("m"); assert apps2.menus[-1]["title"] == "Simulation" and "Sound: cat" in apps2.menus[-1]["info"][2]
+assert [i[1] for i in apps2.menus[-1]["items"]] == ["Start the simulation", "Speed: 30 WPM (change)",
+    "Farnsworth speed: off (change)", "Stations calling at once: up to 5 (change)"]
+apps2.menu_key("f")
+for ch in "18\r": apps2.key(None, ch)
+assert sc["sim"]["farnsworth"] == "18"; apps2.menus = [apps2.main_menu()]; apps2.menu_key("m")
+assert "Farnsworth speed: 18 WPM" in apps2.menus[-1]["items"][2][1]
+apps2.menu_key("a")
+for ch in "9\r": apps2.key(None, ch)
+assert "Not changed" in apps2.msg and sc["sim"]["activity"] == "5"
+apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("a")
+for ch in "1\r": apps2.key(None, ch)
+savedm = configparser.ConfigParser(); savedm.read(os.path.join(work, "config.ini"))
+assert savedm["sim"]["activity"] == "1" and savedm["sim"]["farnsworth"] == "18"
+apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
+assert apps2.sim and apps2.log is not real_log and apps2.log.count() == 0 and "SIMULATION started" in apps2.msg
+assert apps2.cw_ready() and apps2.mode() == "CW" and apps2.esm_mode == "run" and not apps2.menus
+live = apps2.sim.audio; apps2.sim.audio = fa2 = FakeAudio(); apps2.sim.clock = lambda: T[0]; apps2.sim.rng = random.Random(9)
+assert apps2.key_line()[1] == "Enter: F1"; apps2.enter()                     # ESM: Enter in the empty row calls CQ
+assert apps2.msg.startswith("SIM: CQ TEST DA2IT DA2IT") and fa2.played[0][0] == "me" and not keyed
+T[0] += 20; apps2.sim_tick(); stn = apps2.sim.callers[0]
+for ch in stn["call"]: apps2.key(None, ch)
+apps2.sync_prefill(); apps2.enter(); T[0] += 20; apps2.sim_tick(); assert stn["state"] == "qso"
+apps2.val["exch"] = stn["exch"]; apps2.enter()                              # TU and log
+assert apps2.msg.startswith(f"Logged {stn['call']}: correct") and apps2.log.count() == 1 and real_log.count() == 1
+assert apps2.log.rows()[0]["call"] == stn["call"] and not keyed and "Score:" in apps2.score_text()
+apps2.val["call"] = "K1ABC"; apps2.spot_send(); assert "not spotted" in apps2.msg; apps2.clear()
+apps2.export("adif"); assert "not exported" in apps2.msg
+apps2.menus = [apps2.main_menu()]; assert "RUNNING" in apps2.menus[0]["items"][8][1]
+apps2.menu_key("s"); assert apps2.esm_mode == "run" and "running" in apps2.msg and "only" in apps2.msg
+apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
+assert apps2.sim is None and apps2.log is real_log and apps2.log.count() == 1 and fa2.closed
+assert apps2.msg.startswith("Simulation ended: 1 QSOs logged, 1 correct, 0 wrong") and not apps2.cw_ready()
+live.close()
+rt = m.load_config(work, os.path.join(EX, "ok-dx-rtty.ini")); rt["sim"]["player"] = "cat"
+appt = m.App(rt, m.Log(os.path.join(work, "simrtty.db"))); appt.sim_start(); assert appt.sim is None and "RTTY" in appt.msg
+sc["sim"]["player"] = "no-such-player-xyz"; apps2.sim_start(); assert apps2.sim is None and "not started" in apps2.msg
 # NON-ASSISTED in the contest file: no cluster, SOTA or POTA spots at all
 cwn = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); cwn["contest"]["category_assisted"] = "non-assisted"
 cwn["cluster"]["pota"] = cwn["cluster"]["sota"] = "yes"; cwn["qrz"]["username"] = "someone"; cwn["qrz"]["password"] = "x"

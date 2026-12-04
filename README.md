@@ -427,6 +427,80 @@ first. The command is chosen by `tune_command` in the `[rig]` section:
 | `auto` (default) | KX2: `w SWT20;`, KX3: `w SWT44;` (the radio's ATU button), any other radio: `G TUNE` (Hamlib's generic tune operation) |
 | anything else | sent to rigctld as written, e.g. `w SWT20;` |
 
+## Contest simulation
+
+llog can simulate a contest for CW practice, in the manner of Morse Runner:
+you call CQ, simulated stations answer in CW over the computer's sound, and
+you work and log them with the same keys as in a real contest. It uses the
+contest file you started llog with, so the exchange, the message keys, ESM,
+the dupe check and the scoring are those of that contest. Any contest whose
+file does not fix another mode than CW can be simulated.
+
+**Nothing is transmitted and the real log is not touched.** While the
+simulation runs, your messages go to the loudspeaker only, whatever the
+radio is doing, and the QSOs go into a log of their own that exists only in
+memory and is gone when the simulation ends. The header shows `SIMULATION`.
+Spotting, exports, backups and the QRZ lookup are off meanwhile.
+
+### Starting and settings
+
+Alt-M, then M opens the simulation menu:
+
+| Entry | What it does |
+| --- | --- |
+| Start / Stop the simulation | Stopping shows how many QSOs you logged and how many of them were correct, and the score |
+| Speed | Speed in WPM of the stations and of your own messages, 5 to 60 |
+| Farnsworth speed | The characters keep the speed above, and the gaps between characters and words are stretched until the text as a whole runs at this lower speed. 0 switches it off. It applies to the stations, not to your own messages |
+| Stations calling at once | The most stations that answer a CQ at the same time, 1 to 8. With 1 there is exactly one caller at a time; above that the number varies, and the callers are on slightly different pitches so that they can be told apart |
+
+The settings are kept in the `[sim]` section of `config.ini` (`wpm`,
+`farnsworth`, `activity`, also `pitch` for the tone in Hz) and can be changed
+while the simulation runs.
+
+### A QSO in the simulation
+
+The simulation is for running. With ESM on:
+
+1. Enter in the empty row (or F1) calls CQ. One or more stations answer
+   with their callsign.
+2. Type a callsign and press Enter: your message with his callsign and your
+   exchange goes out. If you typed his callsign exactly, he sends his
+   exchange. If you typed only a part of it or have one character wrong, he
+   repeats his callsign. Otherwise nobody answers.
+3. Type his exchange and press Enter: TU goes out and the QSO is logged.
+   The message line says at once whether you copied it correctly, and if
+   not, what the callsign or the exchange really was.
+4. After the TU the stations still waiting call again, new ones join, and
+   you carry on. A station that is not answered three times gives up.
+
+F8 (AGN) and F9 (NR?) make the station repeat its exchange, F10 (CL?) its
+callsign, F7 (QRZ) makes everybody call again, F6 (QSO B4) sends the station
+in the call field away, and Esc stops your own message. F11 repeats the CQ.
+
+### What the stations send
+
+The callsigns come from the check partial file (`MASTER.SCP`) and the
+worked-before file if you have them, and are invented otherwise. Their
+exchange follows from the contest file: a running number if you send one, the
+CQ zone of their country for a zone contest, otherwise a multiplier of the
+contest's list (`N47` for `N[0-9][0-9]`), preceded by `5NN` if your own
+exchange message contains the report. Two lines in the contest file adjust
+this:
+
+| Option | Example | Meaning |
+| --- | --- | --- |
+| `sim_countries` | `DL` | Only stations from these countries call (prefixes as in the country file) |
+| `sim_exchange` | `{NAME} {SPC}` | What the stations send: text with `{NR}` (running number), `{ZONE}` (CQ zone), `{MULT}` (a multiplier of the contest), `{NAME}` (a first name), `{SPC}` (US state, Canadian province or `DX`, by callsign), `{DOK}` |
+
+### Sound
+
+llog produces the sound itself and plays it through a program of the system:
+`aplay` (ALSA), `paplay` (PulseAudio) or `pw-cat` (PipeWire), whichever is
+installed, tried in this order. Another program can be named with `player`
+in `[sim]`; it gets raw sound on its standard input (16 bit, mono, 8000
+samples per second), for example `player = aplay -q -t raw -f S16_LE -r 8000
+-c 1 -D hw:1 -`.
+
 ## DX cluster and band map
 
 A panel on the right side of the screen shows what is on the band of the current entry row. It follows the band when you QSY or switch rows, and Alt-B switches
@@ -677,6 +751,7 @@ llog, ESM on or off, auto CQ pause, telnet window, cluster filters).
 | `[cluster]` | `host`, `port`, `call`, `minutes`, `telnet_window`, and the spot filters the cluster menu writes |
 | `[backup]` | `minutes`, `keep`, `folder` |
 | `[cw]` | `enter_sends` (ESM on or off), `cq_pause` (seconds between repeated CQs) |
+| `[sim]` | Contest simulation: `wpm`, `farnsworth`, `activity`, `pitch`, `player` |
 
 The QRZ password is stored in `config.ini` in plain text (file mode 600); the
 environment variables `QRZ_USERNAME` and `QRZ_PASSWORD` override the file.
@@ -1003,7 +1078,7 @@ line above it the CW message keys.
 | Del | Remove the highlighted stored station |
 | Alt-S | Spot a station on the DX cluster (asks for a comment first) |
 | Alt-D | Delete the QSO entered last, or the selected one while editing |
-| Alt-M | Menu: export ADIF (`<logfile>.adi`), export Cabrillo (`<CALL>-<date>-1.cbr`), backup now, radio setup, ESM on/off, Run or S&P, auto CQ pause, DX cluster menu, ATU tune, quit |
+| Alt-M | Menu: export ADIF (`<logfile>.adi`), export Cabrillo (`<CALL>-<date>-1.cbr`), backup now, radio setup, ESM on/off, Run or S&P, auto CQ pause, DX cluster menu, simulation menu, ATU tune, quit |
 | Ctrl-X | Quit directly, without the menu |
 
 Alt and a letter needs a terminal that sends Alt as an Escape prefix, which
@@ -1014,7 +1089,7 @@ is the usual setting on Linux.
 Alt-M opens a small menu in the middle of the screen. Up and Down move, Enter
 selects, Esc goes back one level or closes it; the letter in front of an entry selects it directly
 (`A` for ADIF, `C` for Cabrillo, `B` for a backup, `R` for the radio menu,
-`E` for the ESM switch, `S` for Run or search and pounce, `P` for the auto CQ pause, `D` for the DX cluster menu, `T` for ATU tune, `Q` to quit). The exports are written
+`E` for the ESM switch, `S` for Run or search and pounce, `P` for the auto CQ pause, `D` for the DX cluster menu, `M` for the simulation menu, `T` for ATU tune, `Q` to quit). The exports are written
 next to the log file and the message line shows the file name.
 
 ### Editing a QSO
