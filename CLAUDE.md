@@ -64,9 +64,10 @@ The menu's simulation (class `Sim`, `SimAudio`) plays CW through a system
 sound player and swaps `App.log` for an in-memory log while it runs. Two
 things must stay true: while `App.sim` is set nothing may reach the radio or
 the cluster (`send_text` returns before the rig code), and the real log must
-come back in `sim_stop`. The sound itself has never been heard: it was
-developed without a sound device, and the player command lines for `paplay`
-and `pw-cat` are from memory.
+come back in `sim_stop`. It was developed without a sound device. The owner
+has run it on Ubuntu with `aplay` and the first test sounded right; the
+player command lines for `paplay` and `pw-cat` are from memory and have
+never been used.
 
 ## Things learned the hard way
 
