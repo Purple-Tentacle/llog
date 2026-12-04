@@ -2048,19 +2048,42 @@ class Sim:
         return min(found, key=lambda st: abs(st["freq_hz"] - hz)) if found else None
 
     def station_says(self, station, text, at):
-        """Lets a station on the band send a text at a time; it is heard
-        only if the operator listens near its frequency at that moment."""
+        """Lets a station on the band send a text at a time. Whether it is
+        heard is decided while it sends (hear), so that tuning away silences
+        it and tuning in picks it up in the middle."""
         length = sum(t for _, t in morse_timing(text, self.wpm, self.farnsworth))
         station["busy"] = at + length
 
         def start():
-            offset = station["freq_hz"] - self.qrg
-            if abs(offset) <= self.HEAR:
-                self.audio.play(morse_samples(text, self.wpm, self.farnsworth,
-                                              max(150, self.pitch + offset), 0.22),
-                                station["call"])
+            station["tx"] = {"text": text, "start": at, "end": at + length,
+                             "pitch": None, "wpm": (self.wpm, self.farnsworth)}
         self.events.append((at, start))
         return at + length
+
+    def hear(self):
+        """Matches the sound to where the operator listens: stations out of
+        range are cut off, those in range are played from where they are in
+        their text, at the pitch that fits the tuning."""
+        now = self.clock()
+        for stations in self.stations.values():
+            for station in stations:
+                tx = station.get("tx")
+                if not tx:
+                    continue
+                offset = station["freq_hz"] - self.qrg
+                pitch = (max(150, self.pitch + offset)
+                         if abs(offset) <= self.HEAR and now < tx["end"] else None)
+                if pitch != tx["pitch"]:
+                    if tx["pitch"] is not None:
+                        self.audio.stop(station["call"])
+                    if pitch is not None:
+                        samples = morse_samples(tx["text"], *tx["wpm"], pitch, 0.22)
+                        self.audio.play(
+                            samples[int(max(now - tx["start"], 0) * SIM_RATE):],
+                            station["call"])
+                    tx["pitch"] = pitch
+                if now >= tx["end"]:
+                    station["tx"] = None
 
     def band_tick(self):
         """The life on the band: CQs, new stations, stations that leave."""
@@ -2130,6 +2153,7 @@ class Sim:
         self.events = [e for e in self.events if e[0] > now]
         for _, action in sorted(due, key=lambda e: e[0]):
             action()
+        self.hear()
 
     def stop_tx(self):
         """The operator stopped his own message: nobody reacts to it."""
@@ -2145,6 +2169,12 @@ class Sim:
         number = self._tx
         self.tx_until = self.clock() + length
         keys, call, worked = list(keys), call.upper(), set(worked)
+        if mode != "run":
+            # the station on this frequency hears somebody call: it does not
+            # start another CQ over him
+            station = self.near(self.qrg)
+            if station:
+                station["next"] = max(station["next"], self.tx_until + 3)
         answer = self.react if mode == "run" else self.react_sp
         self.events.append((self.tx_until, lambda: number == self._tx
                             and answer(keys, call, worked)))

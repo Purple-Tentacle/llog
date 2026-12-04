@@ -498,7 +498,10 @@ sends. A contest station calls with the contest's CQ (taken from your F1
 message), the others with `CQ CQ DE ...`.
 
 You hear a station only while your frequency is within 400 Hz of its own,
-and its pitch moves as you tune, as on a receiver. Go to a spot with the
+and its pitch moves as you tune, as on a receiver: tuning away cuts it off
+at once, and tuning onto a station that is sending lets you hear the rest of
+its text. A station that hears you call waits with its next CQ and answers
+you first. Go to a spot with the
 panel keys (PgDn and Enter, or Ctrl-PgDn), by typing the frequency, or by
 tuning the radio. Then, with ESM on:
 

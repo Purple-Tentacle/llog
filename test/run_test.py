@@ -895,6 +895,25 @@ assert len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 3          # 
 st = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); sims = m.Sim(st, m.score_rules(st), cty, [], "DA2IT", FakeAudio(), rng=random.Random(2))
 name, where = sims.exchange_for("K1ABC").split(); assert name in m.SIM_NAMES and where in m.US_STATES and not sims.sends_rst
 assert sims.exchange_for("VE3XX").split()[1] in m.VE_PROVINCES and sims.exchange_for("DL1ABC").split()[1] == "DX"
+# S&P sound follows the tuning: away from a station it stops at once, onto it you hear the rest of its text
+TS = [5000.0]; fh = FakeAudio()
+simh = m.Sim(sc, m.score_rules(sc), cty, [], "DA2IT", fh, clock=lambda: TS[0], rng=random.Random(4))
+simh.qrg = 14030000; simh.tick(); sth = simh.stations["20m"][0]
+for x in simh.stations["20m"]: x["next"] = TS[0] + 1e6                       # everybody silent for now
+simh.events = []; simh.qrg = sth["freq_hz"] + 100; end = simh.station_says(sth, "CQ TEST K1ABC K1ABC", TS[0])
+simh.tick(); whole = fh.played[-1][1]; assert fh.played[-1][0] == sth["call"] and sth["tx"]["pitch"] == 500   # 100 Hz off: lower
+TS[0] += 1.0; simh.tick(); assert len(fh.played) == 1                         # nothing changes while you stay
+simh.qrg = sth["freq_hz"] + 5000; simh.tick(); assert fh.stopped[-1] == sth["call"] and sth["tx"]["pitch"] is None   # tuned away
+TS[0] += 1.0; simh.qrg = sth["freq_hz"]; simh.tick()                         # back on him: the rest of the text, on pitch
+assert fh.played[-1][0] == sth["call"] and abs(fh.played[-1][1] - (whole - 2 * m.SIM_RATE)) <= 2 and sth["tx"]["pitch"] == 600
+simh.qrg = sth["freq_hz"] - 50; simh.tick(); assert sth["tx"]["pitch"] == 650 and len(fh.played) == 3   # retuned: new pitch
+TS[0] = end + 0.1; simh.tick(); assert sth["tx"] is None
+# a station does not start a CQ over somebody who is calling it, and answers without another CQ
+sth["next"] = TS[0] + 1.0; simh.qrg = sth["freq_hz"]; n_p = len(fh.played)
+took = simh.sent([4], "DA2IT", sth["call"], (), "sp"); assert sth["next"] >= TS[0] + took + 3
+TS[0] += took + 0.01; simh.tick(); assert simh.partner is sth
+TS[0] += 1.0; simh.tick(); tags = [t for t, _ in fh.played[n_p:]]
+assert tags == ["me", sth["call"]] and sth["tx"]["text"] == "DA2IT 5NN " + sth["exch"]   # his answer, no CQ before it
 # in llog: started from the menu, ESM works the stations, the real log and the radio stay untouched
 sc["sim"]["player"] = "cat"; sc["sim"]["wpm"] = "30"
 apps2 = m.App(sc, m.Log(os.path.join(work, "simreal.db"))); apps2.manual_freq["A"] = 14030000
