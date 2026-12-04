@@ -584,7 +584,7 @@ r = m.compute_score(rtty(("OK1AAA", 14085000, "15"),      # 1 pt, mults OK + OK1
                     dr6, sr6)
 assert (r["points"], r["mults"], r["score"]) == (16, 9, 144), r
 assert r["per_qso"][6] == (1, False, True) and r["per_qso"][8] == (0, True, False)
-assert m.qso_mults(sr6, "OK2BBB", "15", 14085000) == [("20m", "OK"), ("20m", "OK2BBB")]
+assert m.qso_mults(sr6, "OK2BBB", "15", 14085000) == [("20m", "dxcc:OK"), ("20m", "OK2BBB")]
 app6 = m.App(c6, m.Log(os.path.join(work, "ok.db")))
 app6.manual_freq["A"] = 14085000; app6.manual_mode["A"] = "SSB"
 assert app6.mode() == "RTTY" and app6.default_rst() == "599"     # mode = RTTY forces it
@@ -610,6 +610,43 @@ cab6 = os.path.join(work, "ok.cbr"); app6.log.export_cabrillo(cab6, c6); cab6 = 
 assert "CONTEST: OK-DX-RTTY" in cab6 and "CATEGORY-BAND: ALL" in cab6
 assert "CATEGORY-POWER: LOW" in cab6 and "CATEGORY-MODE: RTTY" in cab6
 assert "CLAIMED-SCORE: 2" in cab6 and "QSO: 14085 RY " in cab6 and " 599 14 " in cab6
+# K1USN SST: 1 point per QSO; states and provinces (last word of the exchange) and DXCC countries as multipliers
+ss = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); drs, srs = m.dupe_rules(ss), m.score_rules(ss)
+assert len(srs["mults"]) == 62 and srs["mult_word"] == "last" and srs["mult_country_exclude"] == ["K", "VE"]
+def sst(*qsos):
+    return [dict(id=i, ts=f"2026-12-04 20:{i:02d}:00", call=c, freq_hz=f, mode="CW",
+                 exch_r=e) for i, (c, f, e) in enumerate(qsos, 1)]
+r = m.compute_score(sst(("K1ABC", 14030000, "AL MA"),        # Al in Massachusetts: MA, not Alabama, and no country K
+                        ("AA1AA", 14031000, "BOB MA"),       # MA again: no new multiplier
+                        ("K7ABC", 14032000, "ED OR"),        # OR
+                        ("OK1AAA", 14033000, "PA DX"),       # Pa from the Czech Republic: country OK; PA is his name
+                        ("DL1ABC", 14034000, "HANS DX"),     # own country counts as a country too
+                        ("EA8XX", 14035000, "JOSE DX"),      # EA8
+                        ("K1ABC", 7030000, "AL MA"),         # other band: a QSO, but MA counts once
+                        ("K1ABC", 14030000, "AL MA"),        # dupe
+                        ("OK2BBB", 14036000, "OK"),          # exchange OK: counted as the state OK; the country OK is worked
+                        ("K7XYZ", 14037000, "TOM")),         # no state: no multiplier
+                    drs, srs)
+assert (r["points"], r["mults"], r["score"]) == (9, 6, 54), r
+assert m.qso_mults(srs, "OK2BBB", "JAN OK", 14e6) == [("", "OK"), ("", "dxcc:OK")]     # the state OK and the country OK are two
+assert m.qso_mults(srs, "K1ABC", "DX", 14e6) == [] and m.qso_points(srs, "K1ABC", "CW", 14e6) == 1
+ss["contest"]["mult_per"] = "band"                              # the other reading of the rules: on each band
+assert m.compute_score(sst(("K1ABC", 14030000, "AL MA"), ("K1ABC", 7030000, "AL MA")), drs, m.score_rules(ss))["mults"] == 2
+ss["contest"]["mult_per"] = "contest"
+apps = m.App(ss, m.Log(os.path.join(work, "sst.db"))); apps.manual_freq["A"] = 14030000
+assert apps.exch_sent() == "NAME DX" and apps.mode() == "CW"
+apps.rig.online, apps.rig.mode["A"], apps.rig.freq["A"] = True, "CW", 14030000; sents = []; apps.rig.send_cw = sents.append
+apps.val["call"] = "K1ABC"; apps.enter(); assert sents == ["K1ABC NAME DX"]                 # no report in the exchange
+apps.val["exch"] = "AL MA"; assert apps.new_mult() == "MA"; apps.enter(); assert sents[-1] == "TU DA2IT SST"
+apps.val["call"] = "OK1AAA"; apps.val["exch"] = "PA DX"; assert apps.new_mult() == "OK"
+apps.fkey(1); assert sents[-1] == "CQ SST DA2IT"
+apps.clear(); apps.cluster.feed("DX de DL1AAA:     14040.0  N2XX         CQ SST                         2153Z")
+apps.cfg["cluster"]["new_mults_only"] = "yes"
+assert [x["call"] for x in apps.panel_rows()] == ["N2XX"]       # his state is not in the spot: it stays
+apps.cfg["cluster"]["new_mults_only"] = "no"
+bad = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); bad["contest"]["mult_word"] = "middle"
+try: m.score_rules(bad); assert False
+except SystemExit as exc: assert "mult_word" in str(exc)
 # CQ WW CW: points by continent and country, zone and country multipliers per band
 cw = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini"))
 drw, srw = m.dupe_rules(cw), m.score_rules(cw)
@@ -799,7 +836,7 @@ c7["contest"]["call"] = "ok/da2it"; open(os.path.join(work, "contests", "okp.ini
     "[contest]\n" + "\n".join(f"{k} = {v}" for k, v in c7["contest"].items() if v))
 c7 = m.load_config(work, "okp"); sr7 = m.score_rules(c7)
 assert c7["station"]["call"] == "OK/DA2IT" and sr7["home"]["prefix"] == "OK"
-assert m.qso_mults(sr7, "OK2BBB", "15", 14085000) == [("20m", "OK")]
+assert m.qso_mults(sr7, "OK2BBB", "15", 14085000) == [("20m", "dxcc:OK")]
 assert m.qso_points(sr7, "OK2BBB", "RTTY", 3585000) == 3 and m.qso_points(sr7, "K1ABC", "RTTY", 3585000) == 6
 # prefix and DOK multipliers (DARC CW-Ausbildungscontest)
 for call, want in (("DL1ABC", "DL1"), ("DA2IT", "DA2"), ("9A2AA", "9A2"), ("3DA0RU", "3DA0"),

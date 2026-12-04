@@ -693,7 +693,8 @@ There are two ways to get such a file:
   name, your exchange, the category, the `SPECIFIC` header, your locator,
   the dupe rule, points and multipliers, and writes the file.
 - **Copy an example.** The `examples` folder has ready-made files (`wna.ini`,
-  `wsa.ini`, `ok-dx-rtty.ini`, `darc-cwa.ini`, `cq-ww-cw.ini`). Copy one to
+  `wsa.ini`, `ok-dx-rtty.ini`, `darc-cwa.ini`, `cq-ww-cw.ini`,
+  `k1usn-sst.ini`). Copy one to
   `~/.config/llog/contests/` and fill in your exchange and locator.
 
 The file holds the contest name for the log header, the exchange you send
@@ -902,6 +903,8 @@ Scoring is set in the contest file as well:
 | `mult_exclude` | `NM, #` | Received exchanges that never count as a multiplier, even if `multipliers` matches them. Same patterns; `#` stands for any plain number, such as a serial number. |
 | `mult_prefix` | `yes` | Every callsign prefix counts as a multiplier (`DL1`, `DK5`, `OK1`; the usual WPX definition, so `DL1ABC/7` is `DL7` and `EA8/DL1ABC` is `EA8`) |
 | `mult_country` | `yes` | Every DXCC country counts as a multiplier |
+| `mult_word` | `last` | Which word of the received exchange can be the multiplier: `any` (the default), `first` or `last`. With `last`, `AL MA` counts as Massachusetts and not as Alabama (K1USN SST: name, then state) |
+| `mult_country_exclude` | `K, VE` | Countries (prefixes as in the country file) that do not count as a country multiplier, for contests where their stations count by state or province instead |
 | `mult_zone` | `yes` | Every CQ zone counts as a multiplier. The zone is the first number from 1 to 40 in the received exchange; `05` and `5` are the same zone. Shown as `Z5` |
 | `mult_calls` | `OK` | Every station from the listed countries (by their main prefix) counts as a multiplier of its own. Ignored when you operate from one of these countries yourself. |
 | `mult_per` | `band` (default) or `contest` | Whether a multiplier counts once per band or once in the whole contest |
@@ -965,7 +968,8 @@ prefix (`EA8/DL1ABC` is Canary Islands); `/MM` has no country.
 
 Ready-made contest files are in `examples/`: `wna.ini`, `wsa.ini`,
 `ok-dx-rtty.ini`, `darc-cwa.ini` (DARC CW-Ausbildungscontest) and
-`cq-ww-cw.ini` (CQ World-Wide DX Contest, CW). Copy them to `~/.config/llog/contests/` and adjust the
+`cq-ww-cw.ini` (CQ World-Wide DX Contest, CW) and `k1usn-sst.ini` (K1USN
+Slow Speed Test). Copy them to `~/.config/llog/contests/` and adjust the
 marked lines:
 
 ```

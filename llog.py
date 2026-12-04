@@ -310,8 +310,8 @@ def wpx_prefix(call):
 
 
 def show_mult(value):
-    """Multiplier value for display (prefixes are stored as 'pfx:DL1', CQ
-    zones as 'zone:14' and shown as Z14)."""
+    """Multiplier value for display (prefixes are stored as 'pfx:DL1',
+    countries as 'dxcc:DL', CQ zones as 'zone:14' and shown as Z14)."""
     if value.startswith("zone:"):
         return "Z" + value[5:]
     return value.split(":", 1)[-1]
@@ -351,6 +351,11 @@ def score_rules(cfg):
     except ValueError:
         sys.exit("mult_zone must be yes or no")
     exclude = con.get("mult_exclude", "").upper().replace(",", " ").split()
+    mult_word = con.get("mult_word", "any").strip().lower() or "any"
+    if mult_word not in ("any", "first", "last"):
+        sys.exit("mult_word must be any, first or last")
+    country_exclude = con.get("mult_country_exclude", "").upper().replace(
+        ",", " ").split()
     by_country = (mult_country or bool(mult_calls)
                   or any(conds & set(RELATIONS) for conds, _ in points))
     countries = load_countries(cfg, needed=by_country)
@@ -363,6 +368,7 @@ def score_rules(cfg):
     return {"configured": bool(points or mults or mult_country or mult_calls
                                or mult_prefix or mult_zone),
             "mult_prefix": mult_prefix, "mult_exclude": exclude,
+            "mult_word": mult_word, "mult_country_exclude": country_exclude,
             "mult_zone": mult_zone,
             "points": points or [(frozenset(), 1)],
             "mults": mults, "mult_per": per, "mult_country": mult_country,
@@ -403,15 +409,20 @@ def zone_of(exch):
 def mult_key(rules, exch, freq_hz):
     """Multiplier the received exchange earns as (band, value), or None. The
     whole exchange is tried first, then each word of it, so '001 N13' counts
-    as the multiplier N13."""
+    as the multiplier N13. With mult_word = last (or first) only that word
+    can be the multiplier: in 'AL MA' the state is MA, and AL is a name."""
     text = (exch or "").strip().upper()
+    words = text.split()
+    which = rules.get("mult_word", "any")
+    candidates = ([text] + words if which == "any" else
+                  words[-1:] if which == "last" else words[:1])
 
     def excluded(value):             # '#' in mult_exclude = any plain number
         return any(value.isdigit() if pat == "#" else
                    fnmatch.fnmatchcase(value, pat)
                    for pat in rules.get("mult_exclude", ()))
 
-    for value in [text] + text.split():
+    for value in candidates:
         if (value and not excluded(value) and
                 any(fnmatch.fnmatchcase(value, pat) for pat in rules["mults"])):
             band = band_of(freq_hz or 0) if rules["mult_per"] == "band" else ""
@@ -430,8 +441,10 @@ def qso_mults(rules, call, exch, freq_hz):
     if rules.get("mult_prefix") and wpx_prefix(call):
         keys.append((band, "pfx:" + wpx_prefix(call)))
     them = rules["countries"].lookup(call) if rules["countries"] else None
-    if them and rules["mult_country"]:
-        keys.append((band, them["prefix"]))
+    if (them and rules["mult_country"] and them["prefix"].upper()
+            not in rules.get("mult_country_exclude", ())):
+        # marked as a country: the state PA and the country PA are two
+        keys.append((band, "dxcc:" + them["prefix"]))
     if them and them["prefix"].upper() in rules["mult_calls"]:
         keys.append((band, base_call(call)))
     return [k for k in keys if k]
@@ -2075,6 +2088,7 @@ def load_config(config_dir, contest):
                                "mult_country": "no", "mult_calls": "",
                                "mult_prefix": "no", "mult_exclude": "",
                                "mult_zone": "no", "exchange_prefill": "",
+                               "mult_word": "any", "mult_country_exclude": "",
                                **FKEY_CONFIG, "esm_empty": "f1",
                                "esm_work_dupes": "yes",
                                "esm_required": "exch", "esm_start": "run",
@@ -3303,7 +3317,8 @@ class App:
                 band = (band_of(row["freq_hz"])
                         if self.scoring["mult_per"] == "band" else "")
                 keys.append((band, f"zone:{int(land['cq'])}"))
-            if all(key in self.score()["seen"] for key in keys):
+            # no key: the callsign does not tell the multiplier - keep it
+            if keys and all(key in self.score()["seen"] for key in keys):
                 return True
         return False
 
