@@ -902,7 +902,7 @@ apps2.log.add(ts="2026-11-28 10:00:00", mycall="DA2IT", call="K9REAL", freq_hz=1
               rst_s="599", rst_r="599", exch_s="14", exch_r="04")
 real_log = apps2.log; keyed = []; apps2.rig.send_cw = keyed.append
 apps2.menus = [apps2.main_menu()]; assert apps2.menus[0]["items"][8] == ("m", "Simulation (CW practice) ...", "sim")
-apps2.menu_key("m"); assert apps2.menus[-1]["title"] == "Simulation" and "Sound: cat" in apps2.menus[-1]["info"][2]
+apps2.menu_key("m"); assert apps2.menus[-1]["title"] == "Simulation" and "Sound: cat" in apps2.menus[-1]["info"][3]
 assert [i[1] for i in apps2.menus[-1]["items"]] == ["Start the simulation", "Speed: 30 WPM (change)",
     "Farnsworth speed: off (change)", "Stations calling at once: up to 5 (change)"]
 apps2.menu_key("f")
@@ -919,6 +919,7 @@ assert savedm["sim"]["activity"] == "1" and savedm["sim"]["farnsworth"] == "18"
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
 assert apps2.sim and apps2.log is not real_log and apps2.log.count() == 0 and "SIMULATION started" in apps2.msg
 assert apps2.cw_ready() and apps2.mode() == "CW" and apps2.esm_mode == "run" and not apps2.menus
+assert apps2.panel_rows() == []                                              # no frequency known yet: an empty band
 live = apps2.sim.audio; apps2.sim.audio = fa2 = FakeAudio(); apps2.sim.clock = lambda: T[0]; apps2.sim.rng = random.Random(9)
 assert apps2.key_line()[1] == "Enter: F1"; apps2.enter()                     # ESM: Enter in the empty row calls CQ
 assert apps2.msg.startswith("SIM: CQ TEST DA2IT DA2IT") and fa2.played[0][0] == "me" and not keyed
@@ -931,10 +932,65 @@ assert apps2.log.rows()[0]["call"] == stn["call"] and not keyed and "Score:" in 
 apps2.val["call"] = "K1ABC"; apps2.spot_send(); assert "not spotted" in apps2.msg; apps2.clear()
 apps2.export("adif"); assert "not exported" in apps2.msg
 apps2.menus = [apps2.main_menu()]; assert "RUNNING" in apps2.menus[0]["items"][8][1]
-apps2.menu_key("s"); assert apps2.esm_mode == "run" and "running" in apps2.msg and "only" in apps2.msg
+# search and pounce in the simulation: a simulated cluster, stations with and without the contest
+apps2.menu_key("s"); assert apps2.esm_mode == "sp"; apps2.menus = []
+apps2.manual_freq["A"] = 14030000; apps2.sim_tick()
+spots = apps2.sim.stations["20m"]; assert len(spots) == 12 and apps2.sim.qrg == 14030000
+assert all(m.band_of(x["freq_hz"]) == "20m" and 1000 <= abs(x["freq_hz"] - 14030000) <= 12000 for x in spots)
+assert len({x["freq_hz"] for x in spots}) == 12 and 3 <= sum(x["contest"] for x in spots) <= 11   # both kinds
+panel = apps2.panel_rows(); assert {r["call"] for r in panel} == {x["call"] for x in spots}
+assert all(r["source"] == "SIM" for r in panel) and stn["call"] not in {r["call"] for r in panel}
+apps2.cluster.feed("DX de DL1AAA:     14025.0  K1REAL       CQ                             2153Z")
+assert "K1REAL" not in {r["call"] for r in apps2.panel_rows()}              # real spots stay out of the simulation
+good = next(x for x in spots if x["contest"]); other = next(x for x in spots if not x["contest"])
+assert good["cq"] == f"CQ TEST {good['call']} {good['call']} K" and other["cq"] == f"CQ CQ DE {other['call']} {other['call']} K"
+# he is heard only on his frequency, with the pitch following the tuning
+n_p = len(fa2.played); T[0] += 30; apps2.sim_tick(); assert len(fa2.played) == n_p     # nobody within 400 Hz of 14030
+apps2.spot = good["call"]; apps2.enter(); apps2.sync_prefill()
+assert (apps2.val["call"], apps2.freq()) == (good["call"], good["freq_hz"]) and apps2.key_line()[1] == "Enter: F4"
+T[0] += 30; apps2.sim_tick(); T[0] += 0.1; apps2.sim_tick(); assert fa2.played[-1][0] == good["call"]   # his CQ
+n_p = len(fa2.played); apps2.enter(); assert apps2.msg.startswith("SIM: DA2IT") and fa2.played[-1][0] == "me"
+T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick()
+assert good["state"] == "qso" and apps2.sim.partner is good and fa2.played[-1][0] == good["call"]   # "DA2IT 5NN 05"
+apps2.val["exch"] = good["exch"]; assert apps2.key_line()[1] == "Enter: F2 + log"; apps2.enter()
+assert apps2.msg.startswith(f"Logged {good['call']}: correct") and apps2.log.count() == 2
+assert next(r for r in apps2.panel_rows() if r["call"] == good["call"])["worked"]       # dimmed in the panel now
+T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick(); assert good["state"] == "cq" and apps2.sim.partner is None
+live_st = lambda: apps2.sim.stations["20m"]                                  # (stations come and go meanwhile)
+other = next(x for x in live_st() if not x["contest"])
+# a station that is not in the contest: he answers, but logging him is a mistake
+apps2.spot = other["call"]; apps2.enter(); apps2.enter(); T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick()
+assert apps2.sim.partner is other; apps2.val["exch"] = "14"; apps2.enter()
+assert f"WRONG - {other['call']} is not in the contest" in apps2.msg
+# calling where nobody is: no answer, and a QSO logged there counts as wrong
+empty = next(hz for hz in range(14001000, 14060000, 500) if all(abs(hz - x["freq_hz"]) > 2000 for x in apps2.sim.stations["20m"]))
+apps2.manual_freq["A"] = empty; apps2.sim.qrg = empty; n_p = len(fa2.played); apps2.val["call"] = "K9XX"; apps2.fkey(4)
+T[0] += 30; apps2.sim_tick(); assert len(fa2.played) == n_p + 1 and apps2.sim.to_log is None
+apps2.val["exch"] = "05"; apps2.enter(); assert "nobody was in QSO" in apps2.msg, apps2.msg
+# a wrong exchange, and a station worked before
+third = next(x for x in live_st() if x["contest"] and x is not good)
+apps2.spot = third["call"]; apps2.enter(); apps2.enter(); T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick()
+apps2.val["exch"] = "39" if third["exch"] != "39" else "38"; apps2.enter()
+assert "WRONG - the exchange was " + third["exch"] in apps2.msg
+cur = apps2.sim.stations["20m"][-1]                                        # (stations come and go meanwhile)
+assert apps2.sim.near(cur["freq_hz"] + 300) is cur and apps2.sim.near(cur["freq_hz"] + 450) is None
+apps2.manual_freq["A"] = cur["freq_hz"]; apps2.sim.qrg = cur["freq_hz"]
+apps2.sim.react_sp([4], cur["call"], {cur["call"]}); assert cur["state"] == "cq" and apps2.sim.to_log is None   # he says QSO B4 and goes on
+# the band lives: stations come, and the list stays within bounds
+for _ in range(60):
+    T[0] += 45; apps2.sim_tick()
+assert 12 <= len(apps2.sim.stations["20m"]) <= 20 and len({x["call"] for x in apps2.sim.stations["20m"]}) == len(apps2.sim.stations["20m"])
+apps2.manual_freq["A"] = 7020000; apps2.sim_tick(); assert len(apps2.sim.stations["40m"]) == 12   # each band has its own
+apps2.clear(); apps2.spot = ""; n_sim = apps2.log.count()
+drawn = []; apps2.warn_attr = apps2.good_attr = 0
+apps2.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 203),
+    "addstr": lambda s, y, x, t, a=0: drawn.append(t), "move": lambda s, *a: None,
+    "refresh": lambda s: None})())
+assert any("SIMULATED cluster" in t for t in drawn) and any(t.startswith(" SIMULATION |") for t in drawn)
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
 assert apps2.sim is None and apps2.log is real_log and apps2.log.count() == 1 and fa2.closed
-assert apps2.msg.startswith("Simulation ended: 1 QSOs logged, 1 correct, 0 wrong") and not apps2.cw_ready()
+assert apps2.msg.startswith("Simulation ended: 5 QSOs logged, 2 correct, 3 wrong") and not apps2.cw_ready()
+assert "K1REAL" in {r["call"] for r in apps2.panel_rows()} or apps2.freq() != 14030000  # the real cluster is back
 live.close()
 rt = m.load_config(work, os.path.join(EX, "ok-dx-rtty.ini")); rt["sim"]["player"] = "cat"
 appt = m.App(rt, m.Log(os.path.join(work, "simrtty.db"))); appt.sim_start(); assert appt.sim is None and "RTTY" in appt.msg

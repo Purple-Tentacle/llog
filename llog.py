@@ -1909,6 +1909,11 @@ class Sim:
         self.tx_until = 0         # when the operator's own sending ends
         self._tx = 0              # counts the operator's transmissions
         self.sends_rst = "{RST}" in cfg["contest"].get("run_f2", "")
+        # search and pounce: stations calling CQ on the band, shown as spots
+        self.stations = {}        # band -> list of stations
+        self.qrg = 0              # where the operator listens, in Hz
+        self.partner = None       # the S&P station in QSO with the operator
+        self.to_log = None        # the S&P station whose QSO is not logged yet
 
     # ---- settings, read each time so that the menu takes effect at once
     def number(self, name, default, low, high):
@@ -1982,6 +1987,134 @@ class Sim:
         return {"call": call, "exch": self.exchange_for(call), "state": "calling",
                 "pitch": max(300, self.pitch + offset), "patience": 3}
 
+    # ---- search and pounce: stations on the band and their spots
+    HEAR = 400                # a station is heard this many Hz off its frequency
+    NOT_IN_CONTEST = ("CQ DX", "CQ", "QRS PSE", "POTA DE-0{n}", "SOTA DM/NS-{n}",
+                      "QRP 5W", "")
+
+    def new_station(self, band, centre, taken):
+        """A station calling CQ somewhere within 12 kHz of centre. About two
+        of three take part in the contest; the others just call CQ."""
+        for _ in range(200):
+            hz = centre + self.rng.randrange(-24, 25) * 500
+            if (band_of(hz) == band and abs(hz - centre) >= 1000
+                    and all(abs(hz - other) >= 1000 for other in taken)):
+                break
+        else:
+            return None
+        for _ in range(200):
+            call = self.rng.choice(self.pool)
+            if call not in self.used:
+                break
+        self.used.add(call)
+        contest = self.rng.random() < 0.67
+        word = (self.cfg["contest"].get("run_f1", "").partition(",")[2]
+                or "CQ TEST {MYCALL} {MYCALL}")
+        cq = (re.sub(r"\{\w+\}", "", word.replace("{MYCALL}", call)).strip()
+              if contest else f"CQ CQ DE {call} {call} K")
+        comment = (self.rng.choice(("", "CQ TEST", "TEST", cq.split(call)[0].strip()))
+                   if contest else self.rng.choice(self.NOT_IN_CONTEST).format(
+                       n=f"{self.rng.randint(10, 99)}"))
+        return {"call": call, "freq_hz": hz, "band": band, "contest": contest,
+                "exch": self.exchange_for(call) if contest else "",
+                "cq": cq, "comment": comment, "seen": self.clock(),
+                "spotter": self.rng.choice(self.pool), "state": "cq",
+                "next": self.clock() + self.rng.uniform(0, 6), "busy": 0}
+
+    def band_stations(self, band, centre):
+        if band and band not in self.stations:
+            found = []
+            for _ in range(12):
+                station = self.new_station(band, centre,
+                                           [st["freq_hz"] for st in found])
+                if station:
+                    station["seen"] -= self.rng.uniform(0, 600)
+                    found.append(station)
+            self.stations[band] = found
+            self._arrival = self.clock() + self.rng.uniform(20, 40)
+        return self.stations.get(band, [])
+
+    def spots(self, band):
+        """The simulated DX cluster: one spot per station on the band."""
+        return [{"call": st["call"], "freq_hz": st["freq_hz"], "band": band,
+                 "spotter": st["spotter"], "comment": st["comment"], "time": "",
+                 "seen": st["seen"], "skimmer": False, "source": "SIM"}
+                for st in self.stations.get(band, [])]
+
+    def near(self, hz):
+        """The station the operator is listening to, if any."""
+        found = [st for st in self.stations.get(band_of(hz or 0), [])
+                 if abs(st["freq_hz"] - hz) <= self.HEAR]
+        return min(found, key=lambda st: abs(st["freq_hz"] - hz)) if found else None
+
+    def station_says(self, station, text, at):
+        """Lets a station on the band send a text at a time; it is heard
+        only if the operator listens near its frequency at that moment."""
+        length = sum(t for _, t in morse_timing(text, self.wpm, self.farnsworth))
+        station["busy"] = at + length
+
+        def start():
+            offset = station["freq_hz"] - self.qrg
+            if abs(offset) <= self.HEAR:
+                self.audio.play(morse_samples(text, self.wpm, self.farnsworth,
+                                              max(150, self.pitch + offset), 0.22),
+                                station["call"])
+        self.events.append((at, start))
+        return at + length
+
+    def band_tick(self):
+        """The life on the band: CQs, new stations, stations that leave."""
+        now, band = self.clock(), band_of(self.qrg or 0)
+        stations = self.band_stations(band, self.qrg)
+        for station in stations:
+            if station["state"] == "cq" and now >= station["next"]:
+                end = self.station_says(station, station["cq"], now)
+                station["next"] = end + self.rng.uniform(3, 6)
+        if stations and now >= self._arrival:
+            self._arrival = now + self.rng.uniform(20, 40)
+            # (never the one the operator is listening to)
+            old = [st for st in stations if st["state"] == "cq"
+                   and st is not self.partner and now - st["seen"] > 600
+                   and abs(st["freq_hz"] - self.qrg) > self.HEAR]
+            if old and len(stations) >= 12:        # one goes, one comes
+                stations.remove(self.rng.choice(old))
+            if len(stations) < 20:
+                new = self.new_station(band, self.qrg,
+                                       [st["freq_hz"] for st in stations])
+                if new:
+                    stations.append(new)
+
+    def react_sp(self, keys, call, worked):
+        """The operator sent a message in search and pounce."""
+        now, station = self.clock(), self.near(self.qrg)
+        if not station:
+            return
+        # he answers when his own transmission is over
+        at = max(now, station["busy"]) + self.rng.uniform(0.3, 0.8)
+        report = "5NN " if self.sends_rst else ""
+        if self.MYCALL in keys:                   # the operator calls him
+            station["state"], self.partner = "qso", station
+            self.to_log = station
+            if station["call"] in worked:
+                text = f"{self.mycall} QSO B4"
+                station["state"], self.partner, self.to_log = "cq", None, None
+            elif station["contest"]:
+                text = f"{self.mycall} {report}{station['exch']}"
+            else:                                 # an ordinary QSO, no exchange
+                text = f"{self.mycall} GM UR 5NN 5NN K"
+            station["next"] = self.station_says(station, text, at) + 12
+        elif station is not self.partner:
+            return
+        elif self.EXCH in keys:                   # he got the exchange: done
+            end = self.station_says(station, "TU" if station["contest"] else "TU 73", at)
+            station["state"], station["next"] = "cq", end + self.rng.uniform(2, 4)
+            self.partner = None
+        elif self.AGN in keys or self.NR in keys:
+            text = f"{report}{station['exch']}" if station["contest"] else "5NN 5NN"
+            station["next"] = self.station_says(station, text, at) + 12
+        elif self.CALLQ in keys:
+            station["next"] = self.station_says(station, station["call"], at) + 12
+
     # ---- sound and time
     def say(self, caller, text, delay):
         def start():
@@ -1992,6 +2125,7 @@ class Sim:
 
     def tick(self):
         now = self.clock()
+        self.band_tick()
         due = [e for e in self.events if e[0] <= now]
         self.events = [e for e in self.events if e[0] > now]
         for _, action in sorted(due, key=lambda e: e[0]):
@@ -2004,14 +2138,16 @@ class Sim:
         self.tx_until = self.clock()
 
     # ---- the operator sent something
-    def sent(self, keys, text, call, worked=()):
+    def sent(self, keys, text, call, worked=(), mode="run"):
+        """mode: 'run' (the operator calls CQ) or 'sp' (search and pounce)."""
         length = self.audio.play(morse_samples(text, self.wpm, 0, self.pitch), "me")
         self._tx += 1
         number = self._tx
         self.tx_until = self.clock() + length
         keys, call, worked = list(keys), call.upper(), set(worked)
+        answer = self.react if mode == "run" else self.react_sp
         self.events.append((self.tx_until, lambda: number == self._tx
-                            and self.react(keys, call, worked)))
+                            and answer(keys, call, worked)))
         return length
 
     def react(self, keys, call, worked):
@@ -2057,21 +2193,26 @@ class Sim:
                     self.say(c, c["call"], self.rng.uniform(0.2, 1.2))
 
     # ---- the operator logged a QSO
-    def logged(self, call, exch):
+    def logged(self, call, exch, mode="run"):
         """Compares the log entry with what the station really sent.
         Returns the verdict for the message line."""
         call = call.upper()
-        station = (next((c for c in self.callers if c["state"] == "qso"), None)
-                   or next((c for c in self.callers if c["call"] == call), None))
+        if mode == "run":
+            station = (next((c for c in self.callers if c["state"] == "qso"), None)
+                       or next((c for c in self.callers if c["call"] == call), None))
+        else:
+            station, self.to_log = self.to_log, None
         if not station:
             problem = "nobody was in QSO with you"
+        elif mode != "run" and station["call"] == call and not station["contest"]:
+            problem = f"{call} is not in the contest"
         elif station["call"] != call:
             problem = f"the callsign was {station['call']}"
         elif not same_exchange(exch, station["exch"]):
             problem = f"the exchange was {station['exch']}"
         else:
             problem = ""
-        if station:
+        if station and mode == "run":
             station["state"] = "qso"      # he is done when the TU has gone out
         self.results.append((call, exch, problem))
         return f"Logged {call}: " + ("correct" if not problem else "WRONG - " + problem)
@@ -2991,8 +3132,9 @@ class App:
             # never to the radio
             worked = {q["call"] for q in self.log.rows()
                       if band_of(q["freq_hz"]) == band_of(self.freq() or 0)}
+            self.sim.qrg = self.freq() or 0
             self.cw_until = time.time() + self.sim.sent(
-                keys, text, self.val["call"], worked)
+                keys, text, self.val["call"], worked, self.esm_mode)
             self.msg = f"SIM: {text} ...  (Esc stops)"
             return True
         if not self.rig.online:
@@ -3065,11 +3207,13 @@ class App:
             self.sim = Sim(self.cfg, self.scoring, self.countries, sorted(calls),
                            self.mycall, audio)
             # a log of its own, in memory: the real one is not touched
-            self.real = (self.log, self.esm_mode)
-            self.log, self.esm_mode = Log(":memory:"), "run"
+            self.real = self.log
+            self.log = Log(":memory:")
             self.sim_reset()
-            self.msg = ("SIMULATION started - nothing is transmitted. Call CQ "
-                        "(F1 or Enter); stop it in the menu (Alt-M, M).")
+            self.msg = ("SIMULATION started - nothing is transmitted. " + (
+                "Call CQ (F1 or Enter)" if self.esm_mode == "run" else
+                "Pick a station from the panel and call it")
+                + "; Alt-M, S changes Run / S&P, Alt-M, M stops.")
 
     def sim_stop(self):
         if not self.sim:
@@ -3077,7 +3221,7 @@ class App:
         text = self.sim.summary() + ", " + self.score_text().strip(" |")
         self.sim.audio.close()
         self.sim = None
-        self.log, self.esm_mode = self.real
+        self.log = self.real
         self.sim_reset()
         self.msg = "Simulation ended: " + text
 
@@ -3091,6 +3235,9 @@ class App:
     def sim_tick(self):
         if not self.sim:
             return
+        self.sim.qrg = self.freq() or 0
+        if self.esm_mode != "run":
+            self.sim.callers = []        # S&P: nobody waits for a CQ answer
         self.sim.tick()
         if self.sim.audio.error:
             problem = self.sim.audio.error
@@ -3102,9 +3249,10 @@ class App:
         sim.cfg = self.cfg
         player = self.sim_player()
         return {"title": "Simulation", "index": index, "info": [
-            "CW practice with simulated stations that answer your CQ, for",
-            "this contest's exchange and scoring. Nothing is transmitted and",
-            "the real log is not touched. Sound: "
+            "CW practice for this contest's exchange and scoring. Run: stations",
+            "answer your CQ. S&P: stations call CQ on the band and appear in a",
+            "simulated DX cluster; go to one and call it (Alt-M, S switches).",
+            "Nothing is transmitted, the real log is not touched. Sound: "
             + (player[0] if player else "no player found (aplay, paplay, pw-cat)")],
             "items": [
                 ("s", "Stop the simulation" if self.sim else "Start the simulation",
@@ -3465,7 +3613,8 @@ class App:
         self.log.delete_later(call, band_of(self.freq()))   # no longer "later"
         self.msg = f"Logged {call} in row {self.row}"
         if self.sim:                     # was it copied correctly?
-            self.msg = self.sim.logged(call, self.val["exch"].strip())
+            self.msg = self.sim.logged(call, self.val["exch"].strip(),
+                                       self.esm_mode)
         self.clear()
 
     def leave_call_field(self):
@@ -3978,8 +4127,6 @@ class App:
                                    f"{self.cq_pause():g}; Enter saves, Esc "
                                    "cancels): ",
                            "value": "", "action": save}
-        elif action == "esm_mode" and self.sim:
-            self.msg = "The simulation is for running (calling CQ) only."
         elif action == "esm_mode":
             self.esm_mode = "sp" if self.esm_mode == "run" else "run"
             self.msg = ("Run: Enter answers callers with their call and your "
@@ -4215,7 +4362,10 @@ class App:
                         "at": datetime.strptime(q["ts"], "%Y-%m-%d %H:%M:%S")
                         .replace(tzinfo=timezone.utc).timestamp()}
         # spots of all sources; for a station spotted on several, the newest
-        for spot in sorted(self.cluster.spots(band) + self.sota.spots(band)
+        # in the simulation only its own stations: real and invented spots
+        # are never mixed
+        for spot in sorted(self.sim.spots(band) if self.sim else
+                           self.cluster.spots(band) + self.sota.spots(band)
                            + self.web.spots(band),
                            key=lambda v: v["seen"]):
             entries[spot["call"]] = dict(spot, kind="spot")
@@ -4507,7 +4657,11 @@ class App:
                 + (f"  filter: {self.filtered} hidden" if self.filtered else ""),
                 curses.A_BOLD)
             line = 3
-            if self.unassisted:
+            if self.sim:
+                put(line, panel_x + 1, "SIMULATED cluster: stations with "
+                    "and without the contest"[:panel_w - 3])
+                line += 1
+            elif self.unassisted:
                 put(line, panel_x + 1,
                     "no spots: NON-ASSISTED contest entry"[:panel_w - 3])
                 line += 1

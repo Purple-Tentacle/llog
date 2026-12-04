@@ -430,8 +430,10 @@ first. The command is chosen by `tune_command` in the `[rig]` section:
 ## Contest simulation
 
 llog can simulate a contest for CW practice, in the manner of Morse Runner:
-you call CQ, simulated stations answer in CW over the computer's sound, and
-you work and log them with the same keys as in a real contest. It uses the
+simulated stations send CW over the computer's sound, and you work and log
+them with the same keys as in a real contest. In Run you call CQ and they
+answer; in search and pounce they call CQ on the band, appear in a simulated
+DX cluster, and you go to them. It uses the
 contest file you started llog with, so the exchange, the message keys, ESM,
 the dupe check and the scoring are those of that contest. Any contest whose
 file does not fix another mode than CW can be simulated.
@@ -457,9 +459,12 @@ The settings are kept in the `[sim]` section of `config.ini` (`wpm`,
 `farnsworth`, `activity`, also `pitch` for the tone in Hz) and can be changed
 while the simulation runs.
 
-### A QSO in the simulation
+The simulation follows the operating mode of the main menu (Alt-M, S): Run or
+search and pounce. It can be switched while the simulation runs.
 
-The simulation is for running. With ESM on:
+### Running
+
+With ESM on:
 
 1. Enter in the empty row (or F1) calls CQ. One or more stations answer
    with their callsign.
@@ -476,6 +481,36 @@ The simulation is for running. With ESM on:
 F8 (AGN) and F9 (NR?) make the station repeat its exchange, F10 (CL?) its
 callsign, F7 (QRZ) makes everybody call again, F6 (QSO B4) sends the station
 in the call field away, and Esc stops your own message. F11 repeats the CQ.
+
+### Search and pounce, with a simulated DX cluster
+
+In search and pounce the band around your frequency is populated with
+stations calling CQ, twelve to twenty of them within about 12 kHz, each on a
+frequency of its own. Every band you go to gets its own. Stations come and go
+over time.
+
+The panel on the right becomes a simulated DX cluster and band map with one
+spot per station, marked `SIM`; real spots are not shown while the simulation
+runs. About two of three stations take part in the contest. The others just
+call CQ, and their spots say things like `CQ DX`, `POTA DE-0123` or nothing
+at all, so the comment does not always tell: listen to what the station
+sends. A contest station calls with the contest's CQ (taken from your F1
+message), the others with `CQ CQ DE ...`.
+
+You hear a station only while your frequency is within 400 Hz of its own,
+and its pitch moves as you tune, as on a receiver. Go to a spot with the
+panel keys (PgDn and Enter, or Ctrl-PgDn), by typing the frequency, or by
+tuning the radio. Then, with ESM on:
+
+1. Enter sends your callsign (F4). The station answers with your callsign
+   and its exchange, after finishing its own transmission.
+2. Type the exchange and press Enter: your exchange goes out, the station
+   says TU, and the QSO is logged and checked.
+
+F8 and F9 make it repeat its exchange, F10 its callsign. A station that is
+not in the contest answers with an ordinary report and no exchange; logging
+it counts as a mistake. A station you have already worked on that band
+answers `QSO B4`. Calling where nobody is gets no answer.
 
 ### What the stations send
 
