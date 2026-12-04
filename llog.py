@@ -1811,15 +1811,23 @@ def calls_alike(typed, real):
     think it was meant: a part of it, or one character different."""
     typed, real = typed.upper(), real.upper()
     if "?" in typed:
-        # 'DL1?' or 'DL?ABC': the parts that were copied, in this order
+        # 'DL1?', '?ABC' or 'DL?BC': the parts that were copied, in this
+        # order. What stands before the first ? is the beginning of the
+        # callsign, what stands after the last one its end.
         parts = [part for part in typed.split("?") if part]
+        if not parts:
+            return False
+        if not typed.startswith("?") and not real.startswith(parts[0]):
+            return False
+        if not typed.endswith("?") and not real.endswith(parts[-1]):
+            return False
         at = 0
         for part in parts:
             at = real.find(part, at)
             if at < 0:
                 return False
             at += len(part)
-        return sum(map(len, parts)) >= 2
+        return True
     if not typed or typed == real:
         return False
     if len(typed) >= 2 and typed in real:
@@ -3206,7 +3214,9 @@ class App:
             self.send_voice(number)
         elif not template:
             self.msg = f"F{number} has no message in {mode}."
-        elif "{CALL}" in template.upper() and not is_call(call):
+        elif "{CALL}" in template.upper() and not (is_call(call) or (
+                "?" in call and any(c.isalnum() for c in call))):
+            # a part with a question mark ('F?') is enough to ask back
             self.msg = f"F{number} {label} needs a callsign in the call field."
         elif self.send_text(self.keys_text([number]), [number]):
             entry = self.entry[self.row]

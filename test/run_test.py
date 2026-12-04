@@ -841,7 +841,9 @@ assert m.sim_fill("DVN", rngt) == "DVN" and m.sim_fill("[A-C]", rngt) in "ABC" a
 assert m.calls_alike("K1AB", "K1ABC") and m.calls_alike("K1ABD", "K1ABC") and m.calls_alike("K1ABCD", "K1ABC")
 assert not m.calls_alike("K1ABC", "K1ABC") and not m.calls_alike("DL1", "K1ABC") and not m.calls_alike("", "K1ABC")
 assert m.calls_alike("K1A?", "K1ABC") and m.calls_alike("K1?C", "K1ABC") and m.calls_alike("?ABC", "K1ABC") and m.calls_alike("K1ABC?", "K1ABC")
-assert not m.calls_alike("K2?", "K1ABC") and not m.calls_alike("C?K1", "K1ABC") and not m.calls_alike("?", "K1ABC") and not m.calls_alike("K?", "K1ABC")
+assert m.calls_alike("K?", "K1ABC") and m.calls_alike("?C", "K1ABC") and m.calls_alike("?1A?", "K1ABC") and m.calls_alike("F?", "F6HKA")
+assert not m.calls_alike("K2?", "K1ABC") and not m.calls_alike("C?K1", "K1ABC") and not m.calls_alike("?", "K1ABC")
+assert not m.calls_alike("F?", "DF1AB") and not m.calls_alike("?AB", "K1ABC") and not m.calls_alike("1A?", "K1ABC")   # beginning and end count
 assert m.same_exchange("5", "005") and m.same_exchange("bob ma", "BOB MA") and not m.same_exchange("BOB", "BOB MA")
 class FakeAudio:
     error = ""
@@ -952,6 +954,10 @@ apps2.sync_prefill(); apps2.enter(); T[0] += 20; apps2.sim_tick(); assert stn["s
 apps2.val["exch"] = stn["exch"]; apps2.enter()                              # TU and log
 assert apps2.msg.startswith(f"Logged {stn['call']}: correct") and apps2.log.count() == 1 and real_log.count() == 1
 assert apps2.log.rows()[0]["call"] == stn["call"] and not keyed and "Score:" in apps2.score_text()
+n_p = len(fa2.played); apps2.val["call"] = "F?"; apps2.fkey(5)                # a part with ? is enough for F5
+assert apps2.msg.startswith("SIM: F?") and len(fa2.played) == n_p + 1
+apps2.val["call"] = "F"; apps2.fkey(5); assert "needs a callsign" in apps2.msg and len(fa2.played) == n_p + 1
+apps2.sim.stop_tx(); apps2.sim.callers = []; apps2.clear()
 apps2.val["call"] = "K1ABC"; apps2.spot_send(); assert "not spotted" in apps2.msg; apps2.clear()
 apps2.export("adif"); assert "not exported" in apps2.msg
 apps2.menus = [apps2.main_menu()]; assert "RUNNING" in apps2.menus[0]["items"][8][1]

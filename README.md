@@ -473,8 +473,10 @@ With ESM on:
    exchange. If you typed only a part of it or have one character wrong, he
    repeats his callsign. Otherwise nobody answers.
    If you copied only a part, type what you have with a question mark where
-   the rest is missing (`DL1?`, `?ABC`, `DL?BC`) and press F5: only that
-   goes out, and the stations it fits repeat their callsigns. Complete the
+   the rest is missing (`DL1?`, `?ABC`, `DL?BC`, even `F?`) and press F5:
+   only that goes out, and the stations it fits repeat their callsigns. What
+   stands before the first question mark is taken as the beginning of the
+   callsign, what stands after the last one as its end. Complete the
    callsign and press Enter.
 3. Type his exchange and press Enter: TU goes out and the QSO is logged.
    The message line says at once whether you copied it correctly, and if
