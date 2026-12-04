@@ -1810,6 +1810,16 @@ def calls_alike(typed, real):
     """Whether a typed callsign is close enough to a station's for it to
     think it was meant: a part of it, or one character different."""
     typed, real = typed.upper(), real.upper()
+    if "?" in typed:
+        # 'DL1?' or 'DL?ABC': the parts that were copied, in this order
+        parts = [part for part in typed.split("?") if part]
+        at = 0
+        for part in parts:
+            at = real.find(part, at)
+            if at < 0:
+                return False
+            at += len(part)
+        return sum(map(len, parts)) >= 2
     if not typed or typed == real:
         return False
     if len(typed) >= 2 and typed in real:

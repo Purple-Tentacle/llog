@@ -840,6 +840,8 @@ assert all(len(v) == 3 and v[0] == "N" and v[1:].isdigit() for v in (m.sim_fill(
 assert m.sim_fill("DVN", rngt) == "DVN" and m.sim_fill("[A-C]", rngt) in "ABC" and len(m.sim_fill("*", rngt)) == 3
 assert m.calls_alike("K1AB", "K1ABC") and m.calls_alike("K1ABD", "K1ABC") and m.calls_alike("K1ABCD", "K1ABC")
 assert not m.calls_alike("K1ABC", "K1ABC") and not m.calls_alike("DL1", "K1ABC") and not m.calls_alike("", "K1ABC")
+assert m.calls_alike("K1A?", "K1ABC") and m.calls_alike("K1?C", "K1ABC") and m.calls_alike("?ABC", "K1ABC") and m.calls_alike("K1ABC?", "K1ABC")
+assert not m.calls_alike("K2?", "K1ABC") and not m.calls_alike("C?K1", "K1ABC") and not m.calls_alike("?", "K1ABC") and not m.calls_alike("K?", "K1ABC")
 assert m.same_exchange("5", "005") and m.same_exchange("bob ma", "BOB MA") and not m.same_exchange("BOB", "BOB MA")
 class FakeAudio:
     error = ""
@@ -865,6 +867,8 @@ def wait(seconds=2.0):
 op([1]); assert len(sim.callers) == 1 and fa.played[0][0] == "me"            # CQ: one station (activity 1) ...
 him = sim.callers[0]; wait(); assert fa.played[-1][0] == him["call"]          # ... sends its callsign
 n_p = len(fa.played); op([5, 2], him["call"][:-1]); wait()                    # a part of his callsign: he repeats it
+assert him["state"] == "calling" and fa.played[-1][0] == him["call"] and len(fa.played) == n_p + 2
+n_p = len(fa.played); op([5], him["call"][:3] + "?"); wait()                 # "K1A?" with F5 alone: he repeats it too
 assert him["state"] == "calling" and fa.played[-1][0] == him["call"] and len(fa.played) == n_p + 2
 op([5, 2], "ZZ9ZZZ"); n_p = len(fa.played); wait(); assert len(fa.played) == n_p     # somebody else: silence
 op([5, 2], him["call"]); assert him["state"] == "qso"; n_p = len(fa.played); wait()
