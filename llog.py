@@ -4836,8 +4836,8 @@ class App:
             name = q["name"][:max(panel_x - x - 2 - len(tail), 0)] if panel_x else q["name"]
             put(3 + i, x, tail[:panel_x - x - 2] if panel_x else tail)
             # simulation: the result; what was copied wrong stands out
-            put(3 + i, x + len(tail), name, curses.A_BOLD
-                if self.sim and q["name"] != "correct" else 0)
+            put(3 + i, x + len(tail), name, 0 if not self.sim else
+                self.right_attr if q["name"] == "correct" else self.wrong_attr)
 
         # hints for the active entry row (or the edited QSO)
         call = self.eval["call"] if self.edit else self.val["call"]
@@ -5011,6 +5011,9 @@ class App:
             pass
         scr.refresh()
 
+    # the simulation's result column; green and red text where there is colour
+    right_attr, wrong_attr = 0, curses.A_BOLD
+
     def run(self, scr):
         if hasattr(curses, "set_escdelay"):
             curses.set_escdelay(25)
@@ -5021,6 +5024,14 @@ class App:
             self.warn_attr = curses.color_pair(1)
             curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_GREEN)
             self.good_attr = curses.color_pair(2)
+            try:                 # coloured text on the terminal's own background
+                curses.use_default_colors()
+                curses.init_pair(3, curses.COLOR_GREEN, -1)
+                curses.init_pair(4, curses.COLOR_RED, -1)
+                self.right_attr = curses.color_pair(3) | curses.A_BOLD
+                self.wrong_attr = curses.color_pair(4) | curses.A_BOLD
+            except curses.error:
+                pass
         curses.nonl()        # Enter arrives as CR, so Ctrl-J (LF) is its own key
         curses.curs_set(1)
         scr.keypad(True)

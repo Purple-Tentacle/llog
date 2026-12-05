@@ -486,7 +486,8 @@ With ESM on:
    The message line says at once whether you copied it correctly, and if
    not, what the callsign or the exchange really was. The QSO list shows
    it too: during the simulation the Name column is a Result column, with
-   `correct` or the callsign and exchange the station really sent.
+   `correct` in green, or in red the callsign and exchange the station
+   really sent.
 4. After the TU the stations still waiting call again, new ones join, and
    you carry on. A station that is not answered three times gives up.
 

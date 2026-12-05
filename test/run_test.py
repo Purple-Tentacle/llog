@@ -1037,13 +1037,14 @@ for _ in range(60):
 assert 12 <= len(apps2.sim.stations["20m"]) <= 20 and len({x["call"] for x in apps2.sim.stations["20m"]}) == len(apps2.sim.stations["20m"])
 apps2.manual_freq["A"] = 7020000; apps2.sim_tick(); assert len(apps2.sim.stations["40m"]) == 12   # each band has its own
 apps2.clear(); apps2.spot = ""; n_sim = apps2.log.count()
-drawn = []; apps2.warn_attr = apps2.good_attr = 0
+drawn = []; apps2.warn_attr = apps2.good_attr = 0; attrs = {}; apps2.right_attr, apps2.wrong_attr = 111, 222
 apps2.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 203),
-    "addstr": lambda s, y, x, t, a=0: drawn.append(t), "move": lambda s, *a: None,
+    "addstr": lambda s, y, x, t, a=0: (drawn.append(t), attrs.setdefault(t, a)), "move": lambda s, *a: None,
     "refresh": lambda s: None})())
 assert any("SIMULATED cluster" in t for t in drawn) and any(t.startswith(" SIMULATION |") for t in drawn)
 assert any("QRZ: off during the simulation" in t for t in drawn)
 assert any("Pts   Result" in t for t in drawn) and f"{third['call']} {third['exch']}" in drawn and "correct" in drawn
+assert attrs["correct"] == 111 and attrs[f"{third['call']} {third['exch']}"] == 222      # green and red
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
 assert apps2.sim is None and apps2.log is real_log and apps2.log.count() == 1 and fa2.closed
 assert apps2.msg.startswith("Simulation ended: 5 QSOs logged, 2 correct, 3 wrong") and not apps2.cw_ready()
