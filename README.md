@@ -407,6 +407,7 @@ esm_start = run
 | `{CALL}` | the callsign in the call field |
 | `{RST}` | the report you send, with N for 9: `5NN` |
 | `{EXCH}` | the exchange you send, including a running number |
+| `{HISNAME}` | the first word of the received exchange field, the other operator's name in a contest that exchanges names: `GL {HISNAME} TU {MYCALL} SST` |
 
 A line with nothing after the `=` removes that key. ESM then skips that
 message but still does the step, for example logging without a TU.
@@ -528,13 +529,14 @@ worked-before file if you have them, and are invented otherwise. Their
 exchange follows from the contest file: a running number if you send one, the
 CQ zone of their country for a zone contest, otherwise a multiplier of the
 contest's list (`N47` for `N[0-9][0-9]`), preceded by `5NN` if your own
-exchange message contains the report. Two lines in the contest file adjust
+exchange message contains the report. Three lines in the contest file adjust
 this:
 
 | Option | Example | Meaning |
 | --- | --- | --- |
 | `sim_countries` | `DL` | Only stations from these countries call (prefixes as in the country file) |
 | `sim_exchange` | `{NAME} {SPC}` | What the stations send: text with `{NR}` (running number), `{ZONE}` (CQ zone), `{MULT}` (a multiplier of the contest), `{NAME}` (a first name), `{SPC}` (US state, Canadian province or `DX`, by callsign), `{DOK}` |
+| `sim_reply` | `{GREET} {MYNAME} {EXCH}` | What a station that answers your CQ sends when it is its turn: `{EXCH}` is its exchange from above, `{GREET}` one of `GM`, `GA`, `GE` (picked at random, not by the time of day), `{MYNAME}` the first word of your `exchange_sent`. Without this line it sends the exchange alone. It is logged as before: only the exchange goes into the field |
 
 ### Sound
 

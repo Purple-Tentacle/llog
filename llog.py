@@ -1995,6 +1995,21 @@ class Sim:
         return re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1), m.group(0)),
                       template)
 
+    GREETINGS = ("GM", "GA", "GE")
+
+    def reply(self, caller):
+        """What a caller sends when it is his turn: his exchange, or the
+        contest's sim_reply around it (a greeting and the operator's name).
+        The greeting stays the same when he has to repeat."""
+        con = self.cfg["contest"]
+        if "greet" not in caller:
+            caller["greet"] = self.rng.choice(self.GREETINGS)
+        values = {"EXCH": caller["exch"], "GREET": caller["greet"],
+                  "MYNAME": (con["exchange_sent"].split() or [""])[0].upper()}
+        text = re.sub(r"\{(\w+)\}", lambda m: values.get(m.group(1).upper(), ""),
+                      con.get("sim_reply", "").strip() or "{EXCH}")
+        return ("5NN " if self.sends_rst else "") + " ".join(text.split())
+
     def new_caller(self, worked):
         for _ in range(200):
             call = self.rng.choice(self.pool)
@@ -2201,7 +2216,7 @@ class Sim:
     def react(self, keys, call, worked):
         in_qso = [c for c in self.callers if c["state"] == "qso"]
         pause = lambda: self.rng.uniform(0.3, 0.9)
-        exchange = lambda c: ("5NN " if self.sends_rst else "") + c["exch"]
+        exchange = self.reply
         if self.B4 in keys:
             self.callers = [c for c in self.callers if c["call"] != call]
         elif self.HISCALL in keys or (self.EXCH in keys and call):
@@ -3095,7 +3110,9 @@ class App:
         if not self.rtty_shown():
             report = report.replace("9", "N")     # CW: 5NN; RTTY sends 599
         values = {"MYCALL": self.mycall, "CALL": self.val["call"],
-                  "EXCH": self.exch_sent(), "RST": report}
+                  "EXCH": self.exch_sent(), "RST": report,
+                  # the first word of what he sent: his name where one is sent
+                  "HISNAME": (self.val["exch"].split() or [""])[0]}
         text = re.sub(r"\{(\w+)\}",
                       lambda m: values.get(m.group(1).upper(), ""), template)
         return " ".join(text.upper().split())

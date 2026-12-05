@@ -660,9 +660,10 @@ apps = m.App(ss, m.Log(os.path.join(work, "sst.db"))); apps.manual_freq["A"] = 1
 assert apps.exch_sent() == "NAME DX" and apps.mode() == "CW"
 apps.rig.online, apps.rig.mode["A"], apps.rig.freq["A"] = True, "CW", 14030000; sents = []; apps.rig.send_cw = sents.append
 apps.val["call"] = "K1ABC"; apps.enter(); assert sents == ["K1ABC NAME DX"]                 # no report in the exchange
-apps.val["exch"] = "AL MA"; assert apps.new_mult() == "MA"; apps.enter(); assert sents[-1] == "TU DA2IT SST"
+apps.val["exch"] = "AL MA"; assert apps.new_mult() == "MA"; apps.enter(); assert sents[-1] == "GL AL TU DA2IT SST"   # {HISNAME}
+apps.fkey(3); assert sents[-1] == "GL TU DA2IT SST"                                          # nothing received: no name
 apps.val["call"] = "OK1AAA"; apps.val["exch"] = "PA DX"; assert apps.new_mult() == "OK"
-apps.fkey(1); assert sents[-1] == "CQ SST DA2IT"
+apps.fkey(1); assert sents[-1] == "CQ CQ SST DE DA2IT"
 apps.clear(); apps.cluster.feed("DX de DL1AAA:     14040.0  N2XX         CQ SST                         2153Z")
 apps.cfg["cluster"]["new_mults_only"] = "yes"
 assert [x["call"] for x in apps.panel_rows()] == ["N2XX"]       # his state is not in the spot: it stays
@@ -901,6 +902,12 @@ assert len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 3          # 
 st = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); sims = m.Sim(st, m.score_rules(st), cty, [], "DA2IT", FakeAudio(), rng=random.Random(2))
 name, where = sims.exchange_for("K1ABC").split(); assert name in m.SIM_NAMES and where in m.US_STATES and not sims.sends_rst
 assert sims.exchange_for("VE3XX").split()[1] in m.VE_PROVINCES and sims.exchange_for("DL1ABC").split()[1] == "DX"
+# SST: a caller answers with a greeting and the operator's name in front (sim_reply); the greeting stays when he repeats
+st["contest"]["exchange_sent"] = "CHRIS DX"; cs = {"call": "K1ABC", "exch": "BOB MA"}; said = sims.reply(cs)
+assert said in ("GM CHRIS BOB MA", "GA CHRIS BOB MA", "GE CHRIS BOB MA") and all(sims.reply(cs) == said for _ in range(20))
+assert m.same_exchange("BOB MA", cs["exch"])                                  # what is checked in the log is his exchange alone
+del st["contest"]["sim_reply"]; assert sims.reply({"call": "K1ABC", "exch": "BOB MA"}) == "BOB MA"
+assert sim.reply({"call": "K1ABC", "exch": "05"}) == "5NN 05"                 # other contests: as before, with the report
 # S&P sound follows the tuning: away from a station it stops at once, onto it you hear the rest of its text
 TS = [5000.0]; fh = FakeAudio()
 simh = m.Sim(sc, m.score_rules(sc), cty, [], "DA2IT", fh, clock=lambda: TS[0], rng=random.Random(4))
