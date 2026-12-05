@@ -3295,6 +3295,9 @@ class App:
         if self.forced_mode not in ("", "CW"):
             self.msg = (f"The simulation is CW practice; this contest is "
                         f"{self.forced_mode}.")
+        elif not self.freq():
+            self.msg = ("Simulation not started: " + self.freq_warning()
+                        .replace(" - no QSO without it", " first."))
         elif not command:
             self.msg = ("No sound player found: install aplay (alsa-utils), "
                         "paplay or pw-cat, or set player in [sim] of config.ini.")

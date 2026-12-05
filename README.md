@@ -1138,7 +1138,8 @@ line above it the CW message keys.
 While the active row has no frequency (no radio connected and none typed),
 a warning `NO FREQUENCY in row A: ...` stands above the entry rows and the
 empty frequency is highlighted: without a frequency no QSO is logged and ESM
-sends nothing. This is the same during the simulation.
+sends nothing. This is the same during the simulation, which does not
+start without a frequency.
 
 Alt and a letter needs a terminal that sends Alt as an Escape prefix, which
 is the usual setting on Linux.

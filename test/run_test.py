@@ -1067,6 +1067,10 @@ live.close()
 rt = m.load_config(work, os.path.join(EX, "ok-dx-rtty.ini")); rt["sim"]["player"] = "cat"
 appt = m.App(rt, m.Log(os.path.join(work, "simrtty.db"))); appt.sim_start(); assert appt.sim is None and "RTTY" in appt.msg
 sc["sim"]["player"] = "no-such-player-xyz"; apps2.sim_start(); assert apps2.sim is None and "not started" in apps2.msg
+# without a frequency the simulation does not start
+keep_s = dict(apps2.manual_freq); apps2.manual_freq["A"] = apps2.manual_freq["B"] = 0; sc["sim"]["player"] = "cat"; apps2.sim_start()
+assert apps2.sim is None and apps2.msg == "Simulation not started: NO FREQUENCY in row A: type one in kHz (e.g. 14030) and press Enter first.", apps2.msg
+apps2.manual_freq.update(keep_s); sc["sim"]["player"] = "no-such-player-xyz"
 # NON-ASSISTED in the contest file: no cluster, SOTA or POTA spots at all
 cwn = m.load_config(work, os.path.join(EX, "cq-ww-cw.ini")); cwn["contest"]["category_assisted"] = "non-assisted"
 cwn["cluster"]["pota"] = cwn["cluster"]["sota"] = "yes"; cwn["qrz"]["username"] = "someone"; cwn["qrz"]["password"] = "x"
