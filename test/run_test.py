@@ -890,6 +890,7 @@ op([5, 2], two["call"]); wait()
 assert "WRONG - the exchange was " + two["exch"] in sim.logged(two["call"], "39" if two["exch"] != "39" else "38")
 op([3]); three = sim.callers[0]; op([5, 2], three["call"])
 assert "WRONG - the callsign was " + three["call"] in sim.logged(three["call"] + "X", three["exch"])
+assert sim.verdict == f"{three['call']} {three['exch']}"
 op([3]); sim.callers = []; assert "nobody was in QSO" in sim.logged("K9XX", "05")
 assert sim.summary() == "4 QSOs logged, 1 correct, 3 wrong"
 op([1]); c = sim.callers[0]; op([7]); op([7]); assert c in sim.callers; op([7]); assert c not in sim.callers   # patience
@@ -970,6 +971,7 @@ apps2.sync_prefill(); apps2.enter(); T[0] += 20; apps2.sim_tick(); assert stn["s
 apps2.val["exch"] = stn["exch"]; apps2.enter()                              # TU and log
 assert apps2.msg.startswith(f"Logged {stn['call']}: correct") and apps2.log.count() == 1 and real_log.count() == 1
 assert apps2.log.rows()[0]["call"] == stn["call"] and not keyed and "Score:" in apps2.score_text()
+assert apps2.log.rows()[0]["name"] == "correct"                             # the list's result column
 n_p = len(fa2.played); apps2.val["call"] = "F?"; apps2.fkey(5)                # a part with ? is enough for F5
 assert apps2.msg.startswith("SIM: F?") and len(fa2.played) == n_p + 1
 apps2.val["call"] = "F"; apps2.fkey(5); assert "needs a callsign" in apps2.msg and len(fa2.played) == n_p + 1
@@ -1012,16 +1014,19 @@ other = next(x for x in live_st() if not x["contest"])
 apps2.spot = other["call"]; apps2.enter(); apps2.enter(); T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick()
 assert apps2.sim.partner is other; apps2.val["exch"] = "14"; apps2.enter()
 assert f"WRONG - {other['call']} is not in the contest" in apps2.msg
+assert apps2.log.rows()[-1]["name"] == f"{other['call']} is not in the contest"
 # calling where nobody is: no answer, and a QSO logged there counts as wrong
 empty = next(hz for hz in range(14001000, 14060000, 500) if all(abs(hz - x["freq_hz"]) > 2000 for x in apps2.sim.stations["20m"]))
 apps2.manual_freq["A"] = empty; apps2.sim.qrg = empty; n_p = len(fa2.played); apps2.val["call"] = "K9XX"; apps2.fkey(4)
 T[0] += 30; apps2.sim_tick(); assert len(fa2.played) == n_p + 1 and apps2.sim.to_log is None
 apps2.val["exch"] = "05"; apps2.enter(); assert "nobody was in QSO" in apps2.msg, apps2.msg
+assert apps2.log.rows()[-1]["name"] == "nobody was in QSO with you"
 # a wrong exchange, and a station worked before
 third = next(x for x in live_st() if x["contest"] and x is not good)
 apps2.spot = third["call"]; apps2.enter(); apps2.enter(); T[0] += 30; apps2.sim_tick(); T[0] += 30; apps2.sim_tick()
 apps2.val["exch"] = "39" if third["exch"] != "39" else "38"; apps2.enter()
 assert "WRONG - the exchange was " + third["exch"] in apps2.msg
+assert apps2.log.rows()[-1]["name"] == f"{third['call']} {third['exch']}"    # result column: the right callsign and exchange
 cur = apps2.sim.stations["20m"][-1]                                        # (stations come and go meanwhile)
 assert apps2.sim.near(cur["freq_hz"] + 300) is cur and apps2.sim.near(cur["freq_hz"] + 450) is None
 apps2.manual_freq["A"] = cur["freq_hz"]; apps2.sim.qrg = cur["freq_hz"]
@@ -1037,7 +1042,8 @@ apps2.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 20
     "addstr": lambda s, y, x, t, a=0: drawn.append(t), "move": lambda s, *a: None,
     "refresh": lambda s: None})())
 assert any("SIMULATED cluster" in t for t in drawn) and any(t.startswith(" SIMULATION |") for t in drawn)
-assert any("QRZ: off during the simulation" in t for t in drawn)             # and the QRZ line does not promise a lookup
+assert any("QRZ: off during the simulation" in t for t in drawn)
+assert any("Pts   Result" in t for t in drawn) and f"{third['call']} {third['exch']}" in drawn and "correct" in drawn
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
 assert apps2.sim is None and apps2.log is real_log and apps2.log.count() == 1 and fa2.closed
 assert apps2.msg.startswith("Simulation ended: 5 QSOs logged, 2 correct, 3 wrong") and not apps2.cw_ready()

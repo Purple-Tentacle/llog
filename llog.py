@@ -1933,6 +1933,7 @@ class Sim:
         self.callers = []         # stations that want a QSO right now
         self.events = []          # (time, function)
         self.results = []         # (logged call, logged exchange, problem)
+        self.verdict = ""         # result column text of the last logged QSO
         self.used = set()
         self.tx_until = 0         # when the operator's own sending ends
         self._tx = 0              # counts the operator's transmissions
@@ -2297,6 +2298,11 @@ class Sim:
         if station and mode == "run":
             station["state"] = "qso"      # he is done when the TU has gone out
         self.results.append((call, exch, problem))
+        # for the list's result column: what should have been logged
+        self.verdict = ("correct" if not problem else
+                        f"{station['call']} {station['exch']}".strip()
+                        if station and (mode == "run" or station["contest"])
+                        else problem)
         return f"Logged {call}: " + ("correct" if not problem else "WRONG - " + problem)
 
     def summary(self):
@@ -3694,6 +3700,12 @@ class App:
 
     def log_qso(self, call):
         info = {} if self.sim else self.qrz.info(call) or {}
+        verdict = ""
+        if self.sim:                     # was it copied correctly?
+            verdict = self.sim.logged(call, self.val["exch"].strip(),
+                                      self.esm_mode)
+            # the simulation's own log: its result column takes the name's place
+            info = {"name": self.sim.verdict}
         self.log.add(
             ts=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S"),
             mycall=self.mycall, call=call, freq_hz=self.freq(),
@@ -3705,9 +3717,7 @@ class App:
             grid=self.val["loc"], country=info.get("country", ""))
         self.log.delete_later(call, band_of(self.freq()))   # no longer "later"
         self.msg = f"Logged {call} in row {self.row}"
-        if self.sim:                     # was it copied correctly?
-            self.msg = self.sim.logged(call, self.val["exch"].strip(),
-                                       self.esm_mode)
+        self.msg = verdict or self.msg
         self.clear()
 
     def leave_call_field(self):
@@ -4739,7 +4749,7 @@ class App:
                                          for _, width, title in COLUMNS)
                 + f" {'km':>5} {'Pts':<6}")
         if not panel_x or panel_x - 3 >= len(head) + 4:
-            head += "Name"
+            head += "Result" if self.sim else "Name"
         put(2, 1, head, curses.A_BOLD)
         if panel_x:
             band = band_of(self.freq() or 0) or "?"
@@ -4822,8 +4832,12 @@ class App:
                 put(3 + i, x, texts[name][:width].ljust(width), attr)
                 x += width + 1
             km = distance_km(self.my_loc, texts["loc"])
-            tail = f"{'' if km is None else km:>5} {pts:<6}{q['name']}"
+            tail = f"{'' if km is None else km:>5} {pts:<6}"
+            name = q["name"][:max(panel_x - x - 2 - len(tail), 0)] if panel_x else q["name"]
             put(3 + i, x, tail[:panel_x - x - 2] if panel_x else tail)
+            # simulation: the result; what was copied wrong stands out
+            put(3 + i, x + len(tail), name, curses.A_BOLD
+                if self.sim and q["name"] != "correct" else 0)
 
         # hints for the active entry row (or the edited QSO)
         call = self.eval["call"] if self.edit else self.val["call"]
