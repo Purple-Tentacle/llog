@@ -615,6 +615,18 @@ app6.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 203
     "addstr": lambda s, y, x, t, a=0: drawn.append((y, x, t, a)), "move": lambda s, *a: None,
     "refresh": lambda s: None})())
 assert any("MODE: radio is in SSB" in t and a & 7777 == 7777 for y, x, t, a in drawn)       # shown as a warning
+# no frequency in the active row: a standing warning, gone once one is typed
+assert app6.freq() and app6.freq_warning() == "" and not any("NO FREQUENCY" in t for y, x, t, a in drawn)
+keep6 = (app6.rig.online, dict(app6.manual_freq)); app6.rig.online = False; app6.manual_freq["A"] = app6.manual_freq["B"] = 0; app6.row = "A"
+assert app6.freq_warning() == "NO FREQUENCY in row A: type one in kHz (e.g. 14030) and press Enter - no QSO without it"
+drawn_f = []; app6.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 203),
+    "addstr": lambda s, y, x, t, a=0: drawn_f.append((y, x, t, a)), "move": lambda s, *a: None,
+    "refresh": lambda s: None})())
+assert any("NO FREQUENCY in row A" in t and a & 7777 == 7777 for y, x, t, a in drawn_f)
+assert any("---" in t and a & 7777 == 7777 and x == 5 for y, x, t, a in drawn_f)                # and the empty frequency itself
+app6.val["call"] = "K1ABC"; app6.enter(); assert app6.msg.startswith("No frequency"); app6.val["call"] = ""
+app6.val["call"] = "14030"; app6.focus = 0; app6.enter(); assert app6.freq() == 14030000 and app6.freq_warning() == ""
+app6.rig.online = keep6[0]; app6.manual_freq.update(keep6[1])
 assert any(t == "SSB  " and (y, x) == (35, 18) and a & 7777 == 7777 for y, x, t, a in drawn)  # and the mode of row A
 app6.rig.mode["A"] = "RTTY"; assert app6.mode_text() == "RTTY"; assert app6.mode_warning() == ""
 assert app3.mode_warning() == ""                                                  # no mode in the contest file: never
@@ -1043,6 +1055,8 @@ apps2.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 20
     "refresh": lambda s: None})())
 assert any("SIMULATED cluster" in t for t in drawn) and any(t.startswith(" SIMULATION |") for t in drawn)
 assert any("QRZ: off during the simulation" in t for t in drawn)
+keep_s = dict(apps2.manual_freq); apps2.manual_freq["A"] = apps2.manual_freq["B"] = 0     # the simulation warns the same way
+assert apps2.sim and "NO FREQUENCY in row" in apps2.freq_warning(); apps2.manual_freq.update(keep_s); assert not apps2.freq_warning()
 assert any("Pts   Result" in t for t in drawn) and f"{third['call']} {third['exch']}" in drawn and "correct" in drawn
 assert attrs["correct"] == 111 and attrs[f"{third['call']} {third['exch']}"] == 222      # green and red
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")

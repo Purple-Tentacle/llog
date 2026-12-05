@@ -2964,6 +2964,14 @@ class App:
         return (f"MODE: radio is in {shown}, the contest file says {logged} - "
                 f"QSOs are logged as {logged}")
 
+    def freq_warning(self, row=None):
+        """Warning text while a row has no frequency, else ''. Without one
+        no QSO is logged and ESM sends nothing; the same in the simulation."""
+        if self.freq(row):
+            return ""
+        return (f"NO FREQUENCY in row {row or self.row}: type one in kHz "
+                "(e.g. 14030) and press Enter - no QSO without it")
+
     def default_rst(self, row=None):
         return "59" if self.mode(row) in ("SSB", "FM", "AM") else "599"
 
@@ -4893,6 +4901,11 @@ class App:
             hint = f" NEW MULTIPLIER: {self.new_mult()} "
             put(hh - 7, 1, hint, self.good_attr | curses.A_BOLD)
             hint_x += len(hint) + 2
+        if self.freq_warning() and not self.edit:
+            hint = " " + self.freq_warning() + " "
+            put(hh - 7, hint_x, hint[:max(left_w - hint_x, 0)],
+                self.warn_attr | curses.A_BOLD)
+            hint_x += len(hint) + 2
         if self.mode_warning() and not self.edit:
             # the radio is not in the mode the contest file sets
             put(hh - 7, hint_x, (" " + self.mode_warning() + " ")[:max(left_w - hint_x, 0)],
@@ -4910,7 +4923,8 @@ class App:
             put(line, 1, f"{'>' if vfo == self.row else ' '}{vfo}",
                 curses.A_REVERSE | curses.A_BOLD if vfo == self.row else 0)
             put(line, 5, f"{fmt_freq(self.freq(vfo)):>11}  ",
-                curses.A_BOLD if vfo == self.row else 0)
+                self.warn_attr | curses.A_BOLD if active and self.freq_warning(vfo)
+                else curses.A_BOLD if vfo == self.row else 0)
             put(line, 18, f"{self.shown_mode(vfo)[:5]:<5}",
                 self.warn_attr | curses.A_BOLD if self.mode_warning(vfo)
                 else curses.A_BOLD if vfo == self.row else 0)

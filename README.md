@@ -1135,6 +1135,11 @@ line above it the CW message keys.
 | Alt-M | Menu: export ADIF (`<logfile>.adi`), export Cabrillo (`<CALL>-<date>-1.cbr`), backup now, radio setup, ESM on/off, Run or S&P, auto CQ pause, DX cluster menu, simulation menu, ATU tune, quit |
 | Ctrl-X | Quit directly, without the menu |
 
+While the active row has no frequency (no radio connected and none typed),
+a warning `NO FREQUENCY in row A: ...` stands above the entry rows and the
+empty frequency is highlighted: without a frequency no QSO is logged and ESM
+sends nothing. This is the same during the simulation.
+
 Alt and a letter needs a terminal that sends Alt as an Escape prefix, which
 is the usual setting on Linux.
 
