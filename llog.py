@@ -2124,6 +2124,16 @@ class Sim:
                 if not tx:
                     continue
                 offset = station["freq_hz"] - self.qrg
+                late = now - tx["start"]
+                if (not tx.get("seen") and 0 < late < 0.5
+                        and abs(offset) <= self.HEAR):
+                    # he starts while the operator listens, and this is
+                    # noticed a moment late: the whole text is played from
+                    # now on, not cut at its beginning
+                    tx["start"] += late
+                    tx["end"] += late
+                    station["busy"] = max(station["busy"], tx["end"])
+                tx["seen"] = True
                 pitch = (max(150, self.pitch + offset)
                          if abs(offset) <= self.HEAR and now < tx["end"] else None)
                 if pitch != tx["pitch"]:

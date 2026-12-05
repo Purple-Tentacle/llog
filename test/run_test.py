@@ -943,6 +943,11 @@ TS[0] += 1.0; simh.qrg = sth["freq_hz"]; simh.tick()                         # b
 assert fh.played[-1][0] == sth["call"] and abs(fh.played[-1][1] - (whole - 2 * m.SIM_RATE)) <= 2 and sth["tx"]["pitch"] == 600
 simh.qrg = sth["freq_hz"] - 50; simh.tick(); assert sth["tx"]["pitch"] == 650 and len(fh.played) == 3   # retuned: new pitch
 TS[0] = end + 0.1; simh.tick(); assert sth["tx"] is None
+# reported: the beginning of his CQ was missing. A start noticed a moment late plays the whole text, and its end moves along
+simh.events = []; simh.qrg = sth["freq_hz"]; sth["next"] = TS[0] + 1e6; end = simh.station_says(sth, "CQ TEST K1ABC K1ABC", TS[0])
+TS[0] += 0.2; simh.tick(); assert fh.played[-1][0] == sth["call"] and fh.played[-1][1] == whole, (fh.played[-1], whole)
+assert abs(sth["tx"]["end"] - (end + 0.2)) < 1e-6; TS[0] = end + 0.1; simh.tick(); assert sth["tx"] is not None
+TS[0] = end + 0.3; simh.tick(); assert sth["tx"] is None
 # a station does not start a CQ over somebody who is calling it, and answers without another CQ
 sth["next"] = TS[0] + 1.0; simh.qrg = sth["freq_hz"]; n_p = len(fh.played)
 took = simh.sent([4], "DA2IT", sth["call"], (), "sp"); assert sth["next"] >= TS[0] + took + 3
