@@ -1774,6 +1774,11 @@ def morse_samples(text, wpm, farnsworth=0, pitch=600, volume=0.3):
     return out
 
 
+def greeting(hour):
+    """GM, GA or GE for an hour of the day (0-23)."""
+    return "GM" if hour < 12 else "GA" if hour < 18 else "GE"
+
+
 def sim_fill(pattern, rng):
     """A value that fits a multiplier pattern: 'N[0-9][0-9]' -> 'N47'."""
     out, i = "", 0
@@ -2048,7 +2053,16 @@ class Sim:
         comment = (self.rng.choice(("", "CQ TEST", "TEST", cq.split(call)[0].strip()))
                    if contest else self.rng.choice(self.NOT_IN_CONTEST).format(
                        n=f"{self.rng.randint(10, 99)}"))
+        # how he ends a QSO: the contest's own TU message, with his callsign
+        # and the operator's name ('GL CHRIS TU K1ABC SST')
+        con = self.cfg["contest"]
+        values = {"MYCALL": call,
+                  "HISNAME": (con["exchange_sent"].split() or [""])[0]}
+        bye = " ".join(re.sub(
+            r"\{(\w+)\}", lambda m: values.get(m.group(1).upper(), ""),
+            con.get("run_f3", "").partition(",")[2]).upper().split()) or "TU"
         return {"call": call, "freq_hz": hz, "band": band, "contest": contest,
+                "bye": bye if contest else "TU 73",
                 "exch": self.exchange_for(call) if contest else "",
                 "cq": cq, "comment": comment, "seen": self.clock(),
                 "spotter": self.rng.choice(self.pool), "state": "cq",
@@ -2162,7 +2176,7 @@ class Sim:
         elif station is not self.partner:
             return
         elif self.EXCH in keys:                   # he got the exchange: done
-            end = self.station_says(station, "TU" if station["contest"] else "TU 73", at)
+            end = self.station_says(station, station["bye"], at)
             station["state"], station["next"] = "cq", end + self.rng.uniform(2, 4)
             self.partner = None
         elif self.AGN in keys or self.NR in keys:
@@ -3112,7 +3126,9 @@ class App:
         values = {"MYCALL": self.mycall, "CALL": self.val["call"],
                   "EXCH": self.exch_sent(), "RST": report,
                   # the first word of what he sent: his name where one is sent
-                  "HISNAME": (self.val["exch"].split() or [""])[0]}
+                  "HISNAME": (self.val["exch"].split() or [""])[0],
+                  # by the clock of this computer, local time
+                  "GREET": greeting(time.localtime().tm_hour)}
         text = re.sub(r"\{(\w+)\}",
                       lambda m: values.get(m.group(1).upper(), ""), template)
         return " ".join(text.upper().split())

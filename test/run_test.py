@@ -664,6 +664,12 @@ apps.val["exch"] = "AL MA"; assert apps.new_mult() == "MA"; apps.enter(); assert
 apps.fkey(3); assert sents[-1] == "GL TU DA2IT SST"                                          # nothing received: no name
 apps.val["call"] = "OK1AAA"; apps.val["exch"] = "PA DX"; assert apps.new_mult() == "OK"
 apps.fkey(1); assert sents[-1] == "CQ CQ SST DE DA2IT"
+# S&P: greeting by the local time, his name, then name and DX
+assert [m.greeting(h) for h in (0, 11, 12, 17, 18, 23)] == ["GM", "GM", "GA", "GA", "GE", "GE"]
+apps.esm_mode = "sp"; apps.val["exch"] = "BOB MA"; real_lt = m.time.localtime
+m.time.localtime = lambda *a: time.struct_time((2026, 12, 4, 21, 30, 0, 4, 338, 0)); apps.fkey(2); m.time.localtime = real_lt
+assert sents[-1] == "GE BOB NAME DX", sents[-1]
+apps.esm_mode = "run"; apps.val["exch"] = "PA DX"
 apps.clear(); apps.cluster.feed("DX de DL1AAA:     14040.0  N2XX         CQ SST                         2153Z")
 apps.cfg["cluster"]["new_mults_only"] = "yes"
 assert [x["call"] for x in apps.panel_rows()] == ["N2XX"]       # his state is not in the spot: it stays
@@ -902,6 +908,9 @@ assert len(parts) == 2 and parts[0].isdigit() and len(parts[0]) == 3          # 
 st = m.load_config(work, os.path.join(EX, "k1usn-sst.ini")); sims = m.Sim(st, m.score_rules(st), cty, [], "DA2IT", FakeAudio(), rng=random.Random(2))
 name, where = sims.exchange_for("K1ABC").split(); assert name in m.SIM_NAMES and where in m.US_STATES and not sims.sends_rst
 assert sims.exchange_for("VE3XX").split()[1] in m.VE_PROVINCES and sims.exchange_for("DL1ABC").split()[1] == "DX"
+sims.qrg = 14030000; sims.tick(); byes = [x for x in sims.stations["20m"] if x["contest"]]
+assert byes and all(x["bye"] == f"GL NAME TU {x['call']} SST" for x in byes)   # a running station ends with the contest's TU message
+assert all(x["bye"] == "TU 73" for x in sims.stations["20m"] if not x["contest"])
 # SST: a caller answers with a greeting and the operator's name in front (sim_reply); the greeting stays when he repeats
 st["contest"]["exchange_sent"] = "CHRIS DX"; cs = {"call": "K1ABC", "exch": "BOB MA"}; said = sims.reply(cs)
 assert said in ("GM CHRIS BOB MA", "GA CHRIS BOB MA", "GE CHRIS BOB MA") and all(sims.reply(cs) == said for _ in range(20))

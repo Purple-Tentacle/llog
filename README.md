@@ -408,6 +408,7 @@ esm_start = run
 | `{RST}` | the report you send, with N for 9: `5NN` |
 | `{EXCH}` | the exchange you send, including a running number |
 | `{HISNAME}` | the first word of the received exchange field, the other operator's name in a contest that exchanges names: `GL {HISNAME} TU {MYCALL} SST` |
+| `{GREET}` | `GM` before 12:00, `GA` until 18:00, then `GE`, by the local time of your computer |
 
 A line with nothing after the `=` removes that key. ESM then skips that
 message but still does the step, for example logging without a TU.
@@ -516,6 +517,8 @@ tuning the radio. Then, with ESM on:
    and its exchange, after finishing its own transmission.
 2. Type the exchange and press Enter: your exchange goes out, the station
    says TU, and the QSO is logged and checked.
+   He ends with the contest's own TU message (`run_f3`), with his
+   callsign and your name in it: `TU K1ABC`, in the SST `GL CHRIS TU K1ABC SST`.
 
 F8 and F9 make it repeat its exchange, F10 its callsign. A station that is
 not in the contest answers with an ordinary report and no exchange; logging
