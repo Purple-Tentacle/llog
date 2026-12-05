@@ -444,7 +444,8 @@ file does not fix another mode than CW can be simulated.
 simulation runs, your messages go to the loudspeaker only, whatever the
 radio is doing, and the QSOs go into a log of their own that exists only in
 memory and is gone when the simulation ends. The header shows `SIMULATION`.
-Spotting, exports, backups and the QRZ lookup are off meanwhile.
+Spotting, exports, backups and the QRZ lookup are off meanwhile; the QRZ
+line says so.
 
 ### Starting and settings
 
@@ -475,11 +476,12 @@ With ESM on:
    exchange. If you typed only a part of it or have one character wrong, he
    repeats his callsign. Otherwise nobody answers.
    If you copied only a part, type what you have with a question mark where
-   the rest is missing (`DL1?`, `?ABC`, `DL?BC`, even `F?`) and press F5:
-   only that goes out, and the stations it fits repeat their callsigns. What
+   the rest is missing (`DL1?`, `?ABC`, `DL?BC`, even `F?`) and press F5, or
+   Enter with ESM on: only that goes out, and the stations it fits repeat their callsigns. What
    stands before the first question mark is taken as the beginning of the
    callsign, what stands after the last one as its end. Complete the
-   callsign and press Enter.
+   callsign and press Enter. (Enter asks back like this on the air as
+   well, when you are running with ESM.)
 3. Type his exchange and press Enter: TU goes out and the QSO is logged.
    The message line says at once whether you copied it correctly, and if
    not, what the callsign or the exchange really was.

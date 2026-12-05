@@ -973,6 +973,11 @@ assert apps2.log.rows()[0]["call"] == stn["call"] and not keyed and "Score:" in 
 n_p = len(fa2.played); apps2.val["call"] = "F?"; apps2.fkey(5)                # a part with ? is enough for F5
 assert apps2.msg.startswith("SIM: F?") and len(fa2.played) == n_p + 1
 apps2.val["call"] = "F"; apps2.fkey(5); assert "needs a callsign" in apps2.msg and len(fa2.played) == n_p + 1
+# with ESM, Enter does the same (reported: 'EA?' and Enter said 'Not a valid callsign')
+assert apps2.enter_sends() and apps2.esm_mode == "run"; apps2.val["call"] = "EA?"; apps2.focus = 0
+assert apps2.esm_next()[0] == [5] and "Enter: F5" in apps2.key_line()[1]; apps2.enter()
+assert apps2.msg.startswith("SIM: EA?") and len(fa2.played) == n_p + 2 and apps2.val["call"] == "EA?"
+apps2.esm_mode = "sp"; apps2.enter(); assert apps2.msg == "Not a valid callsign."; apps2.esm_mode = "run"   # S&P: nothing to ask back
 apps2.sim.stop_tx(); apps2.sim.callers = []; apps2.clear()
 apps2.val["call"] = "K1ABC"; apps2.spot_send(); assert "not spotted" in apps2.msg; apps2.clear()
 apps2.export("adif"); assert "not exported" in apps2.msg
@@ -1032,6 +1037,7 @@ apps2.draw(type("S", (), {"erase": lambda s: None, "getmaxyx": lambda s: (40, 20
     "addstr": lambda s, y, x, t, a=0: drawn.append(t), "move": lambda s, *a: None,
     "refresh": lambda s: None})())
 assert any("SIMULATED cluster" in t for t in drawn) and any(t.startswith(" SIMULATION |") for t in drawn)
+assert any("QRZ: off during the simulation" in t for t in drawn)             # and the QRZ line does not promise a lookup
 apps2.menus = [apps2.main_menu()]; apps2.menu_key("m"); apps2.menu_key("s")
 assert apps2.sim is None and apps2.log is real_log and apps2.log.count() == 1 and fa2.closed
 assert apps2.msg.startswith("Simulation ended: 5 QSOs logged, 2 correct, 3 wrong") and not apps2.cw_ready()

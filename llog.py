@@ -100,6 +100,11 @@ def is_call(text):
             and any(c.isalpha() for c in text))
 
 
+def is_partial(text):
+    """A part of a callsign with a question mark for what is missing: 'EA?'."""
+    return "?" in text and any(c.isalnum() for c in text)
+
+
 def base_call(call):
     """DL1ABC/P -> DL1ABC, EA8/DL1ABC -> DL1ABC."""
     return max(call.split("/"), key=len)
@@ -3247,8 +3252,8 @@ class App:
             self.send_voice(number)
         elif not template:
             self.msg = f"F{number} has no message in {mode}."
-        elif "{CALL}" in template.upper() and not (is_call(call) or (
-                "?" in call and any(c.isalnum() for c in call))):
+        elif "{CALL}" in template.upper() and not (is_call(call)
+                                                   or is_partial(call)):
             # a part with a question mark ('F?') is enough to ask back
             self.msg = f"F{number} {label} needs a callsign in the call field."
         elif self.send_text(self.keys_text([number]), [number]):
@@ -3529,6 +3534,9 @@ class App:
         elif self.focus == 0 and call in TYPED_MODES:
             self.set_mode(call)
             self.val["call"] = ""
+        elif esm and self.esm_mode == "run" and is_partial(call):
+            # ESM, a part of a callsign with a question mark: ask back
+            self.fkey(5)
         elif not is_call(call):
             self.msg = "Not a valid callsign."
         elif not self.freq():
@@ -3591,6 +3599,8 @@ class App:
         if self.focus == 0 and not is_call(call) and (parse_freq(call)
                                                       or call in TYPED_MODES):
             return [], "", False, "QSY"
+        if run and is_partial(call):
+            return [5], "", False, ""            # asks back: 'EA?'
         if (not is_call(call) or not self.freq()
                 or (self.val["loc"] and not is_locator(self.val["loc"]))):
             return [], "", False, "-"
@@ -4824,7 +4834,9 @@ class App:
             elif is_call(call):
                 put(hh - 9, 1, "Worked before: no")
         info = self.qrz.info(call) if is_call(call) else None
-        if self.unassisted:
+        if self.sim:
+            line = "QRZ: off during the simulation"
+        elif self.unassisted:
             line = "QRZ: off (NON-ASSISTED contest entry)"
         elif not self.qrz.user:
             line = "QRZ: no username configured"
